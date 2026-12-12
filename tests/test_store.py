@@ -1,0 +1,245 @@
+"""Tests for the SQLite store seam (ticket #16).
+
+Everything is driven through the public store API against a temp SQLite file.
+"""
+
+from __future__ import annotations
+
+import json
+
+import pytest
+
+from traceviewer.models import Span, TraceFilter
+from traceviewer.store import Store
+
+
+def _tid(n: int) -> bytes:
+    return n.to_bytes(16, "big")
+
+
+def _sid(n: int) -> bytes:
+    return n.to_bytes(8, "big")
+
+
+def make_span(**overrides) -> Span:
+    defaults = dict(
+        trace_id=_tid(1),
+        span_id=_sid(1),
+        parent_span_id=None,
+        name="invoke_agent",
+        kind=1,
+        start_ns=1_000,
+        end_ns=2_000,
+        status=0,
+        service_name="agent-runner",
+        scope_name="pydantic_ai",
+        session_id=None,
+        semantic_kind="agent",
+        operation_name="invoke_agent",
+        model=None,
+        tokens_in=None,
+        tokens_out=None,
+        cost=None,
+        error=False,
+        attributes=json.dumps({"gen_ai.operation.name": "invoke_agent"}),
+        resource=json.dumps({"service.name": "agent-runner"}),
+        received_at=1_700_000_000_000,
+    )
+    defaults.update(overrides)
+    return Span(**defaults)
+
+
+@pytest.fixture()
+def store(tmp_path):
+    s = Store(tmp_path / "traces.db")
+    try:
+        yield s
+    finally:
+        s.close()
+
+
+def test_upsert_then_get_trace_returns_spans_ordered_by_start(store):
+    root = make_span(span_id=_sid(1), name="root", start_ns=100, end_ns=900)
+    child = make_span(
+        span_id=_sid(2), parent_span_id=_sid(1), name="child", start_ns=200, end_ns=400
+    )
+    store.upsert_spans([child, root])
+
+    spans = store.get_trace(_tid(1))
+
+    assert [s.name for s in spans] == ["root", "child"]
+    assert spans[1].parent_span_id == _sid(1)
+
+
+def test_upsert_is_idempotent_and_overwrites_on_reingest(store):
+    store.upsert_spans([make_span(span_id=_sid(1), end_ns=500)])
+    store.upsert_spans([make_span(span_id=_sid(1), end_ns=999)])
+
+    spans = store.get_trace(_tid(1))
+
+    assert len(spans) == 1
+    assert spans[0].end_ns == 999
+
+
+def test_upsert_returns_count_of_spans_written(store):
+    written = store.upsert_spans([make_span(span_id=_sid(1)), make_span(span_id=_sid(2))])
+    assert written == 2
+
+
+def test_trace_summary_reports_root_name_duration_and_counts(store):
+    store.upsert_spans(
+        [
+            make_span(span_id=_sid(1), name="invoke_agent", start_ns=100, end_ns=1_000),
+            make_span(
+                span_id=_sid(2),
+                parent_span_id=_sid(1),
+                name="chat",
+                start_ns=200,
+                end_ns=700,
+                error=True,
+                tokens_in=10,
+                tokens_out=5,
+            ),
+            make_span(
+                span_id=_sid(3),
+                parent_span_id=_sid(1),
+                name="execute_tool",
+                start_ns=800,
+                end_ns=900,
+                error=False,
+            ),
+        ]
+    )
+
+    [summary] = store.list_traces()
+
+    assert summary.root_name == "invoke_agent"
+    assert summary.span_count == 3
+    assert summary.error_count == 1
+    assert summary.duration_ns == 900
+    assert summary.tokens_in == 10
+    assert summary.tokens_out == 5
+
+
+def test_list_traces_filters_by_time_range(store):
+    store.upsert_spans(
+        [
+            make_span(trace_id=_tid(1), span_id=_sid(1), start_ns=1_000, end_ns=2_000),
+            make_span(trace_id=_tid(2), span_id=_sid(2), start_ns=5_000, end_ns=6_000),
+        ]
+    )
+
+    recent = store.list_traces(TraceFilter(start_ns=4_000))
+
+    assert [t.trace_id for t in recent] == [_tid(2)]
+
+
+def test_list_traces_filters_by_service(store):
+    store.upsert_spans(
+        [
+            make_span(trace_id=_tid(1), span_id=_sid(1), service_name="alpha"),
+            make_span(trace_id=_tid(2), span_id=_sid(2), service_name="beta"),
+        ]
+    )
+
+    [only] = store.list_traces(TraceFilter(service_name="beta"))
+
+    assert only.trace_id == _tid(2)
+
+
+def test_list_traces_error_only_excludes_clean_traces(store):
+    store.upsert_spans(
+        [
+            make_span(trace_id=_tid(1), span_id=_sid(1), error=False),
+            make_span(trace_id=_tid(2), span_id=_sid(2), error=True),
+        ]
+    )
+
+    [only] = store.list_traces(TraceFilter(error_only=True))
+
+    assert only.trace_id == _tid(2)
+
+
+def test_list_traces_filters_by_span_name_text(store):
+    store.upsert_spans(
+        [
+            make_span(trace_id=_tid(1), span_id=_sid(1), name="invoke_agent"),
+            make_span(trace_id=_tid(2), span_id=_sid(2), name="execute_tool"),
+        ]
+    )
+
+    [only] = store.list_traces(TraceFilter(span_name_text="tool"))
+
+    assert only.trace_id == _tid(2)
+
+
+def test_list_traces_orders_most_recent_first(store):
+    store.upsert_spans(
+        [
+            make_span(trace_id=_tid(1), span_id=_sid(1), start_ns=1_000),
+            make_span(trace_id=_tid(2), span_id=_sid(2), start_ns=9_000),
+        ]
+    )
+
+    assert [t.trace_id for t in store.list_traces()] == [_tid(2), _tid(1)]
+
+
+def test_list_sessions_groups_by_session_id(store):
+    store.upsert_spans(
+        [
+            make_span(trace_id=_tid(1), span_id=_sid(1), session_id="conv-1", start_ns=100),
+            make_span(trace_id=_tid(2), span_id=_sid(2), session_id="conv-1", start_ns=500),
+            make_span(trace_id=_tid(3), span_id=_sid(3), session_id="conv-2", start_ns=300),
+        ]
+    )
+
+    sessions = {s.session_id: s for s in store.list_sessions()}
+
+    assert set(sessions) == {"conv-1", "conv-2"}
+    assert sessions["conv-1"].trace_count == 2
+    assert sessions["conv-2"].trace_count == 1
+
+
+def test_get_session_returns_its_traces_ordered_by_start(store):
+    store.upsert_spans(
+        [
+            make_span(trace_id=_tid(1), span_id=_sid(1), session_id="conv-1", start_ns=500),
+            make_span(trace_id=_tid(2), span_id=_sid(2), session_id="conv-1", start_ns=100),
+            make_span(trace_id=_tid(3), span_id=_sid(3), session_id="other", start_ns=200),
+        ]
+    )
+
+    traces = store.get_session("conv-1")
+
+    assert [t.trace_id for t in traces] == [_tid(2), _tid(1)]
+
+
+def test_content_is_stored_separately_and_not_loaded_by_trace_reads(store):
+    store.upsert_spans(
+        [make_span(span_id=_sid(1), content='{"messages": ["hello"]}')]
+    )
+
+    [span] = store.get_trace(_tid(1))
+    [summary] = store.list_traces()
+
+    assert span.content is None
+    assert summary.span_count == 1
+    assert store.get_span_content(_sid(1)) == '{"messages": ["hello"]}'
+
+
+def test_get_span_content_returns_none_when_absent(store):
+    store.upsert_spans([make_span(span_id=_sid(1))])
+    assert store.get_span_content(_sid(1)) is None
+
+
+def test_upsert_records_content_byte_length(store):
+    payload = "x" * 42
+    store.upsert_spans([make_span(span_id=_sid(1), content=payload)])
+
+    size = store.get_span_content_size(_sid(1))
+
+    assert size == 42
+
+
+def test_store_uses_wal_journal_mode(store):
+    assert store.journal_mode().lower() == "wal"
