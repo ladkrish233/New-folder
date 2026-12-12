@@ -2,7 +2,7 @@
 
 ## Trace
 
-A tree of spans representing one end-to-end interaction with the agent. In this tool one trace corresponds to one agent run (a "turn"). The root of the tree.
+A tree of spans representing one end-to-end interaction with the agent. In this tool one trace corresponds to one agent run (a "turn"). The root of the tree. A trace carries text, timings and attributes only — **audio is never recorded in a trace**.
 
 ## Span
 
@@ -22,7 +22,7 @@ A classification of a span's role, derived at ingest: one of `agent`, `llm`, `to
 
 ## Content record
 
-The heavy payload of a span — input/output messages and tool arguments/results — held separately from the span itself so span listings stay light.
+The heavy payload of a span — input/output messages and tool arguments/results — held separately from the span itself so span listings stay light. Audio is never a content record and never part of a trace.
 
 ## Trace root
 
