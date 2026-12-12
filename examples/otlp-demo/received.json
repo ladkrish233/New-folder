@@ -1,0 +1,162 @@
+{
+  "5cc41da21fd255360832f93080e22261": [
+    {
+      "trace_id": "5cc41da21fd255360832f93080e22261",
+      "span_id": "9bafc1195868c464",
+      "parent_span_id": "9681e1f1ca7387b9",
+      "name": "stt.transcribe",
+      "kind": 1,
+      "start_ns": 1797060467437522200,
+      "end_ns": 1797060467437565300,
+      "status": 0,
+      "scope": "demo",
+      "service": "voice-agent-demo",
+      "attributes": {
+        "gen_ai.operation.name": "transcription",
+        "voice.audio.duration_ms": 820,
+        "voice.transcript": "what's the weather in Paris?"
+      }
+    },
+    {
+      "trace_id": "5cc41da21fd255360832f93080e22261",
+      "span_id": "5036c2ccc7826280",
+      "parent_span_id": "3a856635ecb78f1a",
+      "name": "chat test",
+      "kind": 3,
+      "start_ns": 1797060467730562500,
+      "end_ns": 1797060467831722600,
+      "status": 0,
+      "scope": "pydantic-ai",
+      "service": "voice-agent-demo",
+      "attributes": {
+        "gen_ai.operation.name": "chat",
+        "gen_ai.agent.name": "agent",
+        "gen_ai.agent.call.id": "01a26926-9be0-7796-9d70-b3d1677dd5a1",
+        "gen_ai.conversation.id": "01a26926-9be0-7796-9d70-b3d2d0240e05",
+        "gen_ai.provider.name": "test",
+        "gen_ai.system": "test",
+        "gen_ai.request.model": "test",
+        "model_request_parameters": "{\"function_tools\":[{\"name\":\"get_weather\",\"parameters_json_schema\":{\"additionalProperties\":false,\"properties\":{\"city\":{\"type\":\"string\"}},\"required\":[\"city\"],\"type\":\"object\"},\"description\":\"Get the current weather for a city.\",\"outer_typed_dict_key\":null,\"strict\":null,\"sequential\":false,\"kind\":\"function\",\"metadata\":null,\"annotations\":null,\"timeout\":null,\"durable\":null,\"ui_visibility\":null,\"defer_loading\":false,\"unless_native\":null,\"with_native\":null,\"tool_kind\":null,\"unless_tool_kind\":null,\"return_schema\":null,\"include_return_schema\":null,\"toolset_id\":\"<agent>\",\"capability_id\":null}],\"native_tools\":[],\"tool_visibility\":{\"get_weather\":\"visible\"},\"revealed_tool_names\":[],\"introduced_tool_names\":[],\"deferred_capability_ids\":[],\"deferred_capabilities\":[],\"output_mode\":\"text\",\"output_object\":null,\"output_tools\":[],\"prompted_output_template\":null,\"allow_text_output\":true,\"allow_image_output\":false,\"instruction_parts\":null,\"instruction_visibility\":null,\"thinking\":null,\"cache\":null}",
+        "gen_ai.tool.definitions": "[{\"type\":\"function\",\"name\":\"get_weather\",\"description\":\"Get the current weather for a city.\",\"parameters\":{\"additionalProperties\":false,\"properties\":{\"city\":{\"type\":\"string\"}},\"required\":[\"city\"],\"type\":\"object\"}}]",
+        "gen_ai.input.messages": "[{\"role\":\"system\",\"parts\":[{\"type\":\"text\",\"content\":\"You are a helpful voice assistant.\"}]},{\"role\":\"user\",\"parts\":[{\"type\":\"text\",\"content\":\"what's the weather in Paris?\"}]}]",
+        "gen_ai.output.messages": "[{\"role\":\"assistant\",\"parts\":[{\"type\":\"tool_call\",\"id\":\"pyd_ai_tool_call_id__get_weather\",\"name\":\"get_weather\",\"arguments\":{\"city\":\"a\"}}]}]",
+        "logfire.json_schema": "{\"type\":\"object\",\"properties\":{\"gen_ai.input.messages\":{\"type\":\"array\"},\"gen_ai.output.messages\":{\"type\":\"array\"},\"model_request_parameters\":{\"type\":\"object\"}}}",
+        "gen_ai.usage.input_tokens": 62,
+        "gen_ai.usage.output_tokens": 5,
+        "gen_ai.response.model": "test"
+      }
+    },
+    {
+      "trace_id": "5cc41da21fd255360832f93080e22261",
+      "span_id": "3bf248b38511946a",
+      "parent_span_id": "3a856635ecb78f1a",
+      "name": "execute_tool get_weather",
+      "kind": 1,
+      "start_ns": 1797060467865504800,
+      "end_ns": 1797060467903895500,
+      "status": 0,
+      "scope": "pydantic-ai",
+      "service": "voice-agent-demo",
+      "attributes": {
+        "gen_ai.operation.name": "execute_tool",
+        "gen_ai.tool.name": "get_weather",
+        "gen_ai.tool.call.id": "pyd_ai_tool_call_id__get_weather",
+        "gen_ai.tool.call.arguments": "{\"city\":\"a\"}",
+        "gen_ai.agent.name": "agent",
+        "gen_ai.agent.call.id": "01a26926-9be0-7796-9d70-b3d1677dd5a1",
+        "gen_ai.conversation.id": "01a26926-9be0-7796-9d70-b3d2d0240e05",
+        "logfire.msg": "running tool: get_weather",
+        "logfire.json_schema": "{\"type\":\"object\",\"properties\":{\"gen_ai.tool.call.arguments\":{\"type\":\"object\"},\"gen_ai.tool.call.result\":{\"type\":\"object\"},\"gen_ai.tool.name\":{},\"gen_ai.tool.call.id\":{}}}",
+        "gen_ai.tool.call.result": "Sunny, 21C in a"
+      }
+    },
+    {
+      "trace_id": "5cc41da21fd255360832f93080e22261",
+      "span_id": "85918441143c5db9",
+      "parent_span_id": "3a856635ecb78f1a",
+      "name": "chat test",
+      "kind": 3,
+      "start_ns": 1797060467919538700,
+      "end_ns": 1797060467927170700,
+      "status": 0,
+      "scope": "pydantic-ai",
+      "service": "voice-agent-demo",
+      "attributes": {
+        "gen_ai.operation.name": "chat",
+        "gen_ai.agent.name": "agent",
+        "gen_ai.agent.call.id": "01a26926-9be0-7796-9d70-b3d1677dd5a1",
+        "gen_ai.conversation.id": "01a26926-9be0-7796-9d70-b3d2d0240e05",
+        "gen_ai.provider.name": "test",
+        "gen_ai.system": "test",
+        "gen_ai.request.model": "test",
+        "model_request_parameters": "{\"function_tools\":[{\"name\":\"get_weather\",\"parameters_json_schema\":{\"additionalProperties\":false,\"properties\":{\"city\":{\"type\":\"string\"}},\"required\":[\"city\"],\"type\":\"object\"},\"description\":\"Get the current weather for a city.\",\"outer_typed_dict_key\":null,\"strict\":null,\"sequential\":false,\"kind\":\"function\",\"metadata\":null,\"annotations\":null,\"timeout\":null,\"durable\":null,\"ui_visibility\":null,\"defer_loading\":false,\"unless_native\":null,\"with_native\":null,\"tool_kind\":null,\"unless_tool_kind\":null,\"return_schema\":null,\"include_return_schema\":null,\"toolset_id\":\"<agent>\",\"capability_id\":null}],\"native_tools\":[],\"tool_visibility\":{\"get_weather\":\"visible\"},\"revealed_tool_names\":[],\"introduced_tool_names\":[],\"deferred_capability_ids\":[],\"deferred_capabilities\":[],\"output_mode\":\"text\",\"output_object\":null,\"output_tools\":[],\"prompted_output_template\":null,\"allow_text_output\":true,\"allow_image_output\":false,\"instruction_parts\":null,\"instruction_visibility\":null,\"thinking\":null,\"cache\":null}",
+        "gen_ai.tool.definitions": "[{\"type\":\"function\",\"name\":\"get_weather\",\"description\":\"Get the current weather for a city.\",\"parameters\":{\"additionalProperties\":false,\"properties\":{\"city\":{\"type\":\"string\"}},\"required\":[\"city\"],\"type\":\"object\"}}]",
+        "gen_ai.input.messages": "[{\"role\":\"system\",\"parts\":[{\"type\":\"text\",\"content\":\"You are a helpful voice assistant.\"}]},{\"role\":\"user\",\"parts\":[{\"type\":\"text\",\"content\":\"what's the weather in Paris?\"}]},{\"role\":\"assistant\",\"parts\":[{\"type\":\"tool_call\",\"id\":\"pyd_ai_tool_call_id__get_weather\",\"name\":\"get_weather\",\"arguments\":{\"city\":\"a\"}}]},{\"role\":\"user\",\"parts\":[{\"type\":\"tool_call_response\",\"id\":\"pyd_ai_tool_call_id__get_weather\",\"name\":\"get_weather\",\"result\":\"Sunny, 21C in a\"}]}]",
+        "gen_ai.output.messages": "[{\"role\":\"assistant\",\"parts\":[{\"type\":\"text\",\"content\":\"{\\\"get_weather\\\":\\\"Sunny, 21C in a\\\"}\"}]}]",
+        "logfire.json_schema": "{\"type\":\"object\",\"properties\":{\"gen_ai.input.messages\":{\"type\":\"array\"},\"gen_ai.output.messages\":{\"type\":\"array\"},\"model_request_parameters\":{\"type\":\"object\"}}}",
+        "gen_ai.usage.input_tokens": 66,
+        "gen_ai.usage.output_tokens": 12,
+        "gen_ai.response.model": "test"
+      }
+    },
+    {
+      "trace_id": "5cc41da21fd255360832f93080e22261",
+      "span_id": "3a856635ecb78f1a",
+      "parent_span_id": "9681e1f1ca7387b9",
+      "name": "invoke_agent agent",
+      "kind": 1,
+      "start_ns": 1797060467724265600,
+      "end_ns": 1797060467938540000,
+      "status": 0,
+      "scope": "pydantic-ai",
+      "service": "voice-agent-demo",
+      "attributes": {
+        "model_name": "test",
+        "agent_name": "agent",
+        "gen_ai.agent.name": "agent",
+        "gen_ai.agent.call.id": "01a26926-9be0-7796-9d70-b3d1677dd5a1",
+        "gen_ai.conversation.id": "01a26926-9be0-7796-9d70-b3d2d0240e05",
+        "gen_ai.operation.name": "invoke_agent",
+        "logfire.msg": "agent run",
+        "final_result": "{\"get_weather\":\"Sunny, 21C in a\"}",
+        "gen_ai.aggregated_usage.input_tokens": 128,
+        "gen_ai.aggregated_usage.output_tokens": 17,
+        "pydantic_ai.all_messages": "[{\"role\":\"system\",\"parts\":[{\"type\":\"text\",\"content\":\"You are a helpful voice assistant.\"}]},{\"role\":\"user\",\"parts\":[{\"type\":\"text\",\"content\":\"what's the weather in Paris?\"}]},{\"role\":\"assistant\",\"parts\":[{\"type\":\"tool_call\",\"id\":\"pyd_ai_tool_call_id__get_weather\",\"name\":\"get_weather\",\"arguments\":{\"city\":\"a\"}}]},{\"role\":\"user\",\"parts\":[{\"type\":\"tool_call_response\",\"id\":\"pyd_ai_tool_call_id__get_weather\",\"name\":\"get_weather\",\"result\":\"Sunny, 21C in a\"}]},{\"role\":\"assistant\",\"parts\":[{\"type\":\"text\",\"content\":\"{\\\"get_weather\\\":\\\"Sunny, 21C in a\\\"}\"}]}]",
+        "logfire.json_schema": "{\"type\":\"object\",\"properties\":{\"pydantic_ai.all_messages\":{\"type\":\"array\"},\"final_result\":{\"type\":\"object\"}}}"
+      }
+    },
+    {
+      "trace_id": "5cc41da21fd255360832f93080e22261",
+      "span_id": "e5c5a5444331dee6",
+      "parent_span_id": "9681e1f1ca7387b9",
+      "name": "tts.synthesize",
+      "kind": 1,
+      "start_ns": 1797060467949048800,
+      "end_ns": 1797060467949103800,
+      "status": 0,
+      "scope": "demo",
+      "service": "voice-agent-demo",
+      "attributes": {
+        "gen_ai.operation.name": "speech",
+        "voice.audio.format": "pcm16",
+        "voice.text": "{\"get_weather\":\"Sunny, 21C in a\"}"
+      }
+    },
+    {
+      "trace_id": "5cc41da21fd255360832f93080e22261",
+      "span_id": "9681e1f1ca7387b9",
+      "parent_span_id": null,
+      "name": "turn.handle",
+      "kind": 1,
+      "start_ns": 1797060467436874700,
+      "end_ns": 1797060467955566400,
+      "status": 0,
+      "scope": "demo",
+      "service": "voice-agent-demo",
+      "attributes": {
+        "gen_ai.conversation.id": "conv-demo-1",
+        "voice.turn.index": 1
+      }
+    }
+  ]
+}
