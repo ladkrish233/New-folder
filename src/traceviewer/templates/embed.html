@@ -5,9 +5,10 @@
 {% block main %}
 <div class="frame" id="frame">
 <main class="center">
-<p class="meta">{{ turns|length }} turn{{ '' if turns|length == 1 else 's' }} &middot; {{ n }} spans</p>
-<div id="views" data-view="trajectory">
-{% if turns %}{% set poll = true %}{% include "_trajectory.html" %}{% else %}<p class="empty" id="empty" data-poll>No traces yet. They appear here as the chat runs.</p>{% endif %}
+<div class="bar-top"><span class="meta">{{ groups|length }} trace{{ '' if groups|length == 1 else 's' }} &middot; {{ n }} spans</span>
+  <span class="grow"></span><input type="search" id="q" placeholder="Filter spans" aria-label="Filter spans"></div>
+<div id="views">
+{% if groups %}{% set poll = true %}{% include "_tree.html" %}{% else %}<p class="empty" id="empty" data-poll>No trace yet - send a message.</p>{% endif %}
 </div>
 </main>
 {% include "_panel.html" %}

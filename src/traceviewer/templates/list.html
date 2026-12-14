@@ -1,20 +1,17 @@
 {% extends "base.html" %}{% block title %}Traces{% endblock %}
 {% block body %}
-<div class="bar-filters"><form method="get" action="/" id="filters">
-  <label>Service <input name="service" value="{{ form.service }}"></label>
-  <label>Span name <input name="q" value="{{ form.q }}"></label>
-  <label>From (ns) <input name="start_ns" value="{{ form.start_ns }}"></label>
-  <label>To (ns) <input name="end_ns" value="{{ form.end_ns }}"></label>
-  <label><input type="checkbox" name="error_only" {{ "checked" if form.error_only }}> Errors only</label>
-  <button>Filter</button>
-  <label><input type="checkbox" id="poll"> Auto-refresh</label>
+<form method="get" action="/" id="filters">
+  <input type="search" name="q" value="{{ form.q }}" placeholder="Span name" aria-label="Span name">
+  <input name="service" value="{{ form.service }}" placeholder="Service" aria-label="Service">
+  <label class="chk"><input type="checkbox" name="error_only" {{ "checked" if form.error_only }}> Errors</label>
+  <button>Filter</button><span class="grow"></span>
+  <label class="chk"><input type="checkbox" id="poll"> Live</label>
   <a href="" onclick="location.reload();return false">Refresh</a>
-</form></div>
-<table class="list"><thead><tr><th>Root</th><th>Service</th><th>Start (ns)</th><th>Duration</th><th>Spans</th><th>Errors</th></tr></thead>
+</form>
+<table class="list"><thead><tr><th>Time (UTC)</th><th>Root</th><th>Service</th><th class="r">Duration</th><th class="r">Spans</th><th class="r">Errors</th></tr></thead>
 <tbody>{% for t in traces %}
-<tr><td><a href="/traces/{{ t.trace_id|hexid }}">{{ t.root_name or "(no root)" }}</a></td>
-<td>{{ t.service_name or "-" }}</td><td>{{ t.start_ns if t.start_ns is not none else "-" }}</td>
-<td>{{ t.duration_ns|ms }}</td><td>{{ t.span_count }}</td>
-<td class="{{ 'err' if t.error_count }}">{{ t.error_count }}</td></tr>
-{% else %}<tr><td colspan="6">No traces.</td></tr>{% endfor %}</tbody></table>
+<tr><td class="mono muted">{{ t.start_ns|when }}</td><td><a href="/traces/{{ t.trace_id|hexid }}">{{ t.root_name or "(no root)" }}</a></td>
+<td class="muted">{{ t.service_name or "-" }}</td><td class="r">{{ t.duration_ns|dur }}</td><td class="r">{{ t.span_count }}</td>
+<td class="r {{ 'err' if t.error_count else 'muted' }}">{{ t.error_count or "-" }}</td></tr>
+{% else %}<tr><td colspan="6" class="empty">No traces.</td></tr>{% endfor %}</tbody></table>
 {% endblock %}

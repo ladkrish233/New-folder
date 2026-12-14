@@ -125,23 +125,32 @@ def traj_client(tmp_path):
     store.close()
 
 
-def test_trajectory_turns_steps_and_cells(traj_client):
+def test_trace_page_is_one_plain_span_tree(traj_client):
     html = traj_client.get(f"/traces/{tid(7).hex()}").text
-    assert html.count('class="turn"') == 2  # one turn per agent span
-    assert "Turn 1" in html and "Step 1" in html and "Step 2" in html
-    for kind in ("assistant", "tool"):
-        assert f'data-kind="{kind}"' in html
-    assert "m1" in html and "search tool" in html
+    assert html.count('class="row"') == 5 and html.count('class="bar"') == 5
+    assert "Turn 1" not in html and "Step 1" not in html and "turn-head" not in html
+    for kind in ("agent", "llm", "tool"):
+        assert f'class="k k-{kind}"' in html
+    assert '<span class="sub">m1</span>' in html  # model muted after the name
     assert "what is x?" not in html  # message content stays behind the side panel
-    assert html.count('data-cell-error="true"') == 1  # the tool cell
-    # every cell opens the side panel through the existing fragment endpoint
+    assert html.count('data-error="true"') == 1 and html.count('class="dot"') == 1
     assert f'data-fragment="/traces/{tid(7).hex()}/spans/{sid(3).hex()}/fragment"' in html
+    assert f'data-parent="{sid(1).hex()}"' in html and 'aria-expanded="true"' in html
 
 
-def test_trajectory_collapse_controls_and_view_switch(traj_client):
-    html = traj_client.get(f"/traces/{tid(7).hex()}").text
-    assert 'aria-expanded="true"' in html and 'id="tb-turns"' in html and 'id="tb-steps"' in html
-    assert 'data-view="trajectory"' in html and 'data-set-view="waterfall"' in html
+def test_list_page_is_a_simple_table(client):
+    html = client.get("/").text
+    for h in ("Time (UTC)", "Root", "Service", "Duration", "Spans", "Errors"):
+        assert f"<th" in html and h in html
+    assert "Auto-refresh" not in html and "From (ns)" not in html
+
+
+def test_span_detail_status_line_and_facts(client):
+    html = client.get(f"/traces/{tid(1).hex()}/spans/{sid(2).hex()}/fragment").text
+    assert 'class="status"' in html and "llm" in html and 'class="facts"' in html
+    assert 'class="bubble"' in html and "<details class=\"tool\"" in html
+    err = client.get(f"/traces/{tid(1).hex()}/spans/{sid(3).hex()}/fragment").text
+    assert err.index("exception") < err.index("Raw attributes") and 'class="err">error' in err
 
 
 @pytest.fixture
@@ -164,7 +173,7 @@ def test_session_embed_shows_every_turn_of_the_conversation_without_a_top_bar(se
     assert r.status_code == 200
     html = r.text
     assert "chat a" in html and "chat b" in html and "other" not in html
-    assert "Turn 1" in html and "Turn 2" in html
+    assert html.count('class="axis"') == 2  # one time axis per trace
     assert 'class="top"' not in html
     assert f"/traces/{tid(1).hex()}/spans/{sid(2).hex()}/fragment" in html
     assert f"/traces/{tid(2).hex()}/spans/{sid(4).hex()}/fragment" in html
@@ -183,4 +192,4 @@ def test_session_embed_theme_param_pins_the_theme(session_client):
 
 def test_session_embed_of_a_conversation_without_traces_waits_for_them(session_client):
     r = session_client.get("/sessions/nope/embed")
-    assert r.status_code == 200 and "No traces yet" in r.text
+    assert r.status_code == 200 and "No trace yet" in r.text

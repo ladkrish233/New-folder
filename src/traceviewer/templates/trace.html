@@ -3,22 +3,9 @@
 {% block main %}
 <div class="frame" id="frame">
 <main class="center">
-<p class="meta"><a href="/">&larr; traces</a> &middot; {{ rows|length }} spans &middot; {{ total_ns|ms }}
-  <span class="views" role="tablist"><button class="vbtn" data-set-view="trajectory" aria-pressed="true">Trajectory</button><button class="vbtn" data-set-view="waterfall" aria-pressed="false">Waterfall</button></span></p>
-<div id="views" data-view="trajectory">
-{% include "_trajectory.html" %}
-<div id="tree">
-{% for r in rows %}{% set s = r.span %}
-<div class="row" data-id="{{ s.span_id|hexid }}" {% if r.parent %}data-parent="{{ r.parent|hexid }}"{% endif %}
-     data-error="{{ 'true' if s.error else 'false' }}" style="--depth:{{ r.depth }}">
-  <span class="label">{% if r.has_kids %}<button class="toggle" aria-label="toggle">-</button>{% endif %}
-    <a class="spanlink" href="/traces/{{ trace_id }}/spans/{{ s.span_id|hexid }}" data-fragment="/traces/{{ trace_id }}/spans/{{ s.span_id|hexid }}/fragment">{{ s.name or "(unnamed)" }}</a>
-    {% if s.error %}<span class="flag">ERROR</span>{% endif %}</span>
-  <span class="dur">{{ ((s.end_ns - s.start_ns) if s.end_ns is not none and s.start_ns is not none else none)|ms }}</span>
-  <span class="track"><span class="bar" style="left:{{ '%.2f'|format(r.left) }}%;width:{{ '%.2f'|format(r.width) }}%"></span></span>
-</div>{% endfor %}
-</div>
-</div>
+<div class="bar-top"><a href="/">&larr; Traces</a><span class="mono id">{{ trace_id[:16] }}</span><span class="meta">{{ n }} spans &middot; {{ total_ns|dur }}</span>
+  <span class="grow"></span><input type="search" id="q" placeholder="Filter spans" aria-label="Filter spans"></div>
+<div id="views">{% include "_tree.html" %}</div>
 </main>
 {% include "_panel.html" %}
 </div>

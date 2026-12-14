@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+from datetime import datetime, timezone
 from pathlib import Path
 
 from fastapi import APIRouter, Depends, HTTPException, Request
@@ -24,7 +25,28 @@ def _ms(ns: int | None) -> str:
     return "-" if ns is None else f"{ns / 1e6:.2f} ms"
 
 
+def _human(ns: int | None) -> str:
+    """Logfire-style duration: 840us, 12.4ms, 1.52s, 2m 5s."""
+    if ns is None:
+        return "-"
+    if ns < 1_000:
+        return f"{ns}ns"
+    if ns < 1_000_000:
+        return f"{ns / 1e3:.0f}\u00b5s"
+    if ns < 1_000_000_000:
+        return f"{ns / 1e6:.1f}ms" if ns < 100_000_000 else f"{ns / 1e6:.0f}ms"
+    if ns < 60_000_000_000:
+        return f"{ns / 1e9:.2f}s"
+    return f"{ns // 60_000_000_000}m {ns // 1_000_000_000 % 60}s"
+
+
+def _when(ns: int | None) -> str:
+    return "-" if ns is None else datetime.fromtimestamp(ns / 1e9, timezone.utc).strftime("%Y-%m-%d %H:%M:%S")
+
+
 templates.env.filters["ms"] = _ms
+templates.env.filters["dur"] = _human
+templates.env.filters["when"] = _when
 templates.env.filters["hexid"] = lambda b: b.hex()
 
 
@@ -48,23 +70,41 @@ def trace_detail(request: Request, trace_id: str, store: Store = Depends(get_sto
         raise HTTPException(404, "trace not found")
     rows, total = _rows(spans)
     return templates.TemplateResponse(request, "trace.html", {
-        "trace_id": trace_id, "rows": rows, "total_ns": total, "spans": spans,
-        "turns": _turns(rows)})
+        "trace_id": trace_id, "groups": [_group(rows, total, spans)], "n": len(rows), "total_ns": total})
 
 
 @router.get("/sessions/{session_id}/embed", response_class=HTMLResponse)
 def session_embed(request: Request, session_id: str, theme: str = "",
                   store: Store = Depends(get_store)):
     """Trajectory of every trace of one session, for an iframe: no chrome, polled by the page."""
-    rows: list[dict] = []
-    for t in store.get_session(session_id):  # start order, so turns read oldest first
-        rows += _rows(store.get_trace(t.trace_id))[0]
+    groups: list[dict] = []
+    for t in store.get_session(session_id):  # start order, so traces read oldest first
+        spans = store.get_trace(t.trace_id)
+        rows, total = _rows(spans)
+        groups.append(_group(rows, total, spans))
     origins = request.app.state.config.embed_origins
     resp = templates.TemplateResponse(request, "embed.html", {
-        "session_id": session_id, "turns": _turns(rows), "n": len(rows),
+        "session_id": session_id, "groups": groups, "n": sum(len(g["rows"]) for g in groups),
         "theme": theme if theme in ("dark", "light") else ""})
     resp.headers["Content-Security-Policy"] = "frame-ancestors " + (" ".join(origins) or "'none'")
     return resp
+
+
+def _group(rows: list[dict], total: int, spans) -> dict:
+    """One trace = one block of rows on its own time axis."""
+    starts = [s.start_ns for s in spans if s.start_ns is not None]
+    return dict(rows=rows, total=total, start_ns=min(starts, default=None))
+
+
+def _sub(s) -> str | None:
+    """Muted text after the span name: the model for llm spans, the tool name for tool spans."""
+    if s.semantic_kind == "llm":
+        return s.model
+    if s.semantic_kind == "tool" and s.attributes and "gen_ai.tool.name" in s.attributes:
+        a = _loads(s.attributes)
+        n = a.get("gen_ai.tool.name") if isinstance(a, dict) else None
+        return n if isinstance(n, str) and n != s.name else None
+    return None
 
 
 def _rows(spans) -> tuple[list[dict], int]:
@@ -86,7 +126,7 @@ def _rows(spans) -> tuple[list[dict], int]:
             done.add(s.span_id)
             st = (s.start_ns if s.start_ns is not None else t0) - t0
             en = (s.end_ns if s.end_ns is not None else t0 + st) - t0
-            rows.append(dict(span=s, depth=depth, has_kids=s.span_id in kids,
+            rows.append(dict(span=s, depth=depth, sub=_sub(s), dur=_dur(s), has_kids=s.span_id in kids,
                              parent=parent, left=100 * st / total,
                              width=max(100 * (en - st) / total, 0.5)))
             walk(kids.get(s.span_id, []), s.span_id, depth + 1)
@@ -99,49 +139,6 @@ def _rows(spans) -> tuple[list[dict], int]:
 
 def _dur(s) -> int | None:
     return s.end_ns - s.start_ns if s.end_ns is not None and s.start_ns is not None else None
-
-
-def _cell(s, kind: str, text: str, **kw) -> dict:
-    return dict(span=s, kind=kind, text=text, error=bool(s.error), dur=_dur(s),
-                tin=s.tokens_in, tout=s.tokens_out, cost=s.cost, **kw)
-
-
-def _turns(rows: list[dict]) -> list[dict]:
-    """Trajectory model: a turn per agent span (plus one for agent-less spans), a step per llm
-    call, assistant/tool/span cells inside. Metadata only: content stays behind the side panel."""
-    turns: list[dict] = []
-    turn_of: dict[bytes, dict] = {}
-    loose: dict | None = None
-
-    def new(head):
-        turns.append(dict(n=len(turns) + 1, head=head, steps=[]))
-        return turns[-1]
-
-    for r in rows:
-        s = r["span"]
-        if s.semantic_kind == "agent":
-            turn_of[s.span_id] = new(s)
-            continue
-        t = turn_of.get(r["parent"])
-        if t is None:
-            loose = loose or new(None)
-            t = loose
-        turn_of[s.span_id] = t
-        if s.semantic_kind == "llm" or not t["steps"]:
-            n = sum(1 for x in t["steps"] if x["llm"]) + 1
-            t["steps"].append(dict(title=f"Step {n}" if s.semantic_kind == "llm" else "Calls",
-                                   llm=s.semantic_kind == "llm", cells=[], tin=0, tout=0, dur=0))
-        st = t["steps"][-1]
-        st["tin"] += s.tokens_in or 0
-        st["tout"] += s.tokens_out or 0
-        st["dur"] += _dur(s) or 0
-        if s.semantic_kind == "llm":
-            st["cells"].append(_cell(s, "assistant", s.name or "llm", model=s.model))
-        elif s.semantic_kind == "tool":
-            st["cells"].append(_cell(s, "tool", s.name or "tool"))
-        else:
-            st["cells"].append(_cell(s, "span", s.name or "(unnamed)"))
-    return turns
 
 
 def _loads(text: str | None):
