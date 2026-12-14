@@ -8,6 +8,7 @@ from typing import Sequence
 
 from .app import create_app
 from .config import Config, load_config
+from .store import Store
 
 logger = logging.getLogger("traceviewer")
 
@@ -35,7 +36,9 @@ class UvicornServer:
 
 
 def run_cleanup(config: Config) -> None:
-    logger.info("cleanup: retention stub (no-op) db=%s", config.db_path)
+    with Store(config.db_path) as store:
+        n = store.cleanup(config.retention_days, config.max_bytes)
+    logger.info("cleanup: deleted %d spans db=%s", n, config.db_path)
 
 
 def _configure_logging() -> None:

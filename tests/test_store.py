@@ -243,3 +243,48 @@ def test_upsert_records_content_byte_length(store):
 
 def test_store_uses_wal_journal_mode(store):
     assert store.journal_mode().lower() == "wal"
+
+
+# --- retention cleanup (ticket #21) ---------------------------------------
+
+DAY_MS = 86_400_000
+
+
+def _seed_cleanup(store, now):
+    store.upsert_spans(
+        [
+            make_span(span_id=_sid(1), start_ns=1, received_at=now - 10 * DAY_MS, content="old"),
+            make_span(span_id=_sid(2), start_ns=2, received_at=now - DAY_MS, content="new"),
+        ]
+    )
+
+
+def test_cleanup_default_deletes_nothing(tmp_path):
+    with Store(tmp_path / "t.db") as store:
+        _seed_cleanup(store, 10**12)
+        assert store.cleanup() == 0
+        assert len(store.get_trace(_tid(1))) == 2
+
+
+def test_cleanup_retention_days_removes_old_spans_and_content(tmp_path):
+    now = 10**12
+    with Store(tmp_path / "t.db") as store:
+        _seed_cleanup(store, now)
+        assert store.cleanup(retention_days=5, now_ms=now) == 1
+        assert [s.span_id for s in store.get_trace(_tid(1))] == [_sid(2)]
+        assert store.get_span_content(_sid(1)) is None
+        assert store.get_span_content(_sid(2)) == "new"
+
+
+def test_cleanup_max_bytes_trims_oldest_first(tmp_path):
+    path = tmp_path / "t.db"
+    with Store(path) as store:
+        store.upsert_spans(
+            [make_span(span_id=_sid(i), start_ns=i, content="x" * 50_000) for i in range(1, 11)]
+        )
+    with Store(path) as store:  # reopen so the WAL is checkpointed into the db file
+        cap = path.stat().st_size // 2
+        assert store.cleanup(max_bytes=cap) > 0
+        remaining = [s.span_id for s in store.get_trace(_tid(1))]
+        assert remaining and _sid(10) in remaining and _sid(1) not in remaining
+        assert path.stat().st_size <= cap
