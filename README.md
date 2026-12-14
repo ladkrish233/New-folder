@@ -157,8 +157,8 @@ docker run --rm \
   ghcr.io/ladkrish233/openlogfire:latest
 ```
 
-The image `ghcr.io/ladkrish233/openlogfire:latest` is published as v0.1.0; it will be
-rebuilt from this single package on the next version tag. From a checkout you can also run
+The image `ghcr.io/ladkrish233/openlogfire:latest` (also tagged `0.2.0`) is built from this
+single package. From a checkout you can also run
 `docker compose up`, or build it with `docker build -t openlogfire-viewer .`. Ports bind
 to `127.0.0.1` in the example and the UI has **no auth**; do not expose it to an untrusted
 network. If 8080 is taken, change the host side (for example `-p 127.0.0.1:8090:8080`).
@@ -256,7 +256,7 @@ are not installed.
 - **PyPI**: `openlogfire` 0.2.0 is the single package (client + viewer). A fix needs a new
   version, because PyPI does not allow re-uploading a version.
 - **Image**: built and pushed to GHCR on version tags (`.github/workflows/publish.yml`),
-  `linux/amd64` only. `v0.1.0` is published.
+  `linux/amd64` only. `v0.2.0` is published.
 
 ## License
 
