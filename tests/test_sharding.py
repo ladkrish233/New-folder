@@ -401,3 +401,15 @@ def test_job_scoped_to_its_project_and_validated_and_expires(store):
     path = jobs.result(1, j["id"])[0]
     assert jobs.purge_expired(now=time.time() + 5) == 1 and not os.path.exists(path) and jobs.get(1, j["id"]) is None
     jobs.shutdown()
+
+
+def test_keyset_pagination_with_equal_start_times(store):
+    store.upsert_spans(1, [sp(i, 1, T0) for i in range(1, 8)] + [sp(8, 1, T0 + DAY)])  # seven traces tie on start_ns
+    seen, after = [], None
+    while True:
+        page = store.list_traces(1, None, 2, after)
+        if not page:
+            break
+        seen += [t.trace_id for t in page]
+        after = (page[-1].start_ns, page[-1].trace_id)
+    assert len(seen) == 8 and len(set(seen)) == 8 and seen[0] == (8).to_bytes(16, "big")
