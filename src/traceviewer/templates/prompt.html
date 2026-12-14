@@ -1,0 +1,28 @@
+{% extends "base.html" %}{% block title %}{{ name }} - Prompts{% endblock %}
+{% block body %}<section class="pane">
+<p><a href="{{ base }}/prompts{{ tq }}">&larr; Prompts</a></p>
+<div class="dhead"><h1>{{ name }}</h1><span class="muted">{{ versions|length }} version{{ '' if versions|length == 1 else 's' }}</span><span class="grow"></span>
+{% if can_admin %}<form method="post" action="{{ base }}/prompts/{{ name }}/delete{{ tq }}" class="inline" data-confirm="Delete prompt {{ name }} and all its versions?"><input type="hidden" name="csrf" value="{{ csrf }}"><button class="danger" type="submit">Delete</button></form>{% endif %}</div>
+<p class="muted small">Fetch: <code>GET {{ base }}/api/prompts/{{ name }}?label=production</code> with a read token, or <code>openlogfire.get_prompt("{{ name }}", label="production")</code>.</p>
+<table class="grid"><thead><tr><th>Version</th><th>Type</th><th>Labels</th><th>Variables</th><th>Note</th><th>By</th><th>Created</th><th></th></tr></thead><tbody>
+{% for v in versions %}<tr><td>v{{ v.version }}</td><td>{{ v.type }}</td>
+<td>{% for l in v.labels %}<span class="mono">{{ l }}</span>{% if can_write %}<form method="post" action="{{ base }}/prompts/{{ name }}/labels/{{ l }}/delete{{ tq }}" class="inline"><input type="hidden" name="csrf" value="{{ csrf }}"><button class="linkbtn" title="Remove label {{ l }}">&times;</button></form>{% endif %} {% endfor %}</td>
+<td class="mono">{{ v.variables|join(', ') }}</td><td class="muted">{{ v.message }}</td><td class="muted">{{ v.author or '' }}</td><td>{{ (v.created_at * 1000000000)|when }}</td>
+<td class="r">{% if can_write %}<form method="post" action="{{ base }}/prompts/{{ name }}/labels{{ tq }}" class="inline"><input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="version" value="{{ v.version }}">
+<input name="label" size="10" placeholder="label" aria-label="Label for v{{ v.version }}" required><button type="submit">Set label</button></form>{% endif %}</td></tr>{% endfor %}</tbody></table>
+
+<h2>Compare versions</h2>
+<form method="get" class="row-form"><label>From<select name="a">{% for v in versions %}<option value="{{ v.version }}"{% if a == v.version %} selected{% endif %}>v{{ v.version }}</option>{% endfor %}</select></label>
+<label>To<select name="b">{% for v in versions %}<option value="{{ v.version }}"{% if (b and b == v.version) or (not b and loop.first) %} selected{% endif %}>v{{ v.version }}</option>{% endfor %}</select></label><button type="submit">Diff</button></form>
+{% if diff is not none %}<pre class="code">{% if diff %}{{ diff }}{% else %}(no difference){% endif %}</pre>{% endif %}
+
+<h2>Latest (v{{ latest.version }})</h2>
+{% if latest.type == 'chat' %}{% for m in latest.template %}<p><b class="mono">{{ m.role }}</b></p><pre class="code">{{ m.content }}</pre>{% endfor %}{% else %}<pre class="code">{{ latest.template }}</pre>{% endif %}
+
+{% if can_write %}<h2>New version</h2>
+<form method="post" action="{{ base }}/prompts/{{ name }}{{ tq }}" class="stack"><input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="kind" value="{{ latest.type }}">
+<label>Template ({{ latest.type }})<textarea name="template" rows="8" required>{{ prefill }}</textarea></label>
+<div class="row-form"><label>Note<input name="message" maxlength="500" placeholder="what changed"></label><label>Labels<input name="labels" placeholder="production"></label></div>
+<p class="muted small">Versions are immutable: saving makes v{{ latest.version + 1 }}. Labels given here move to it.</p>
+<button class="primary" type="submit">Save new version</button></form>{% endif %}
+</section>{% endblock %}
