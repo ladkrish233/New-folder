@@ -1,0 +1,137 @@
+{
+ "machine": {
+  "cpu": "Intel(R) Core(TM) i5-14400",
+  "threads": 16,
+  "ram_mb": 64069,
+  "kernel": "7.0.0-44-generic",
+  "python": "3.12.14"
+ },
+ "100000": {
+  "ingest_direct": {
+   "spans": 100115,
+   "traces": 12576,
+   "seconds": 11.2,
+   "spans_per_s": 8934
+  },
+  "db_bytes": 964399104,
+  "reads": {
+   "idle_rss_mb": 52.9,
+   "list_first_page": {
+    "n": 60,
+    "p50_ms": 98.8,
+    "p95_ms": 121.2,
+    "errors": 0
+   },
+   "list_service": {
+    "n": 60,
+    "p50_ms": 32.4,
+    "p95_ms": 72.8,
+    "errors": 0
+   },
+   "list_errors": {
+    "n": 60,
+    "p50_ms": 89.2,
+    "p95_ms": 97.5,
+    "errors": 0
+   },
+   "open_trace": {
+    "n": 120,
+    "p50_ms": 83.7,
+    "p95_ms": 86.9,
+    "errors": 0
+   },
+   "sessions_list": {
+    "n": 12,
+    "p50_ms": 13.2,
+    "p95_ms": 26.0,
+    "errors": 0
+   },
+   "service_card": {
+    "n": 40,
+    "p50_ms": 32.8,
+    "p95_ms": 42.0,
+    "errors": 0
+   },
+   "rss_after_reads_mb": 67.5
+  },
+  "cleanup": {
+   "seconds": 219.9,
+   "status": "ok",
+   "target": "MAX_BYTES=70% of size",
+   "bytes_before": 964431872,
+   "bytes_after": 651206656
+  },
+  "ingest_http": {
+   "spans": 100115,
+   "seconds": 10.3,
+   "spans_per_s": 9699,
+   "http_429_retries": 0,
+   "http_errors": 0,
+   "workers": 4
+  }
+ },
+ "1000000": {
+  "ingest_direct": {
+   "spans": 1000093,
+   "traces": 125142,
+   "seconds": 117.5,
+   "spans_per_s": 8508
+  },
+  "db_bytes": 9650364416,
+  "reads": {
+   "idle_rss_mb": 52.8,
+   "list_first_page": {
+    "n": 41,
+    "p50_ms": 1060.0,
+    "p95_ms": 1322.2,
+    "errors": 0
+   },
+   "list_service": {
+    "n": 60,
+    "p50_ms": 354.8,
+    "p95_ms": 754.6,
+    "errors": 0
+   },
+   "list_errors": {
+    "n": 46,
+    "p50_ms": 973.0,
+    "p95_ms": 1056.0,
+    "errors": 0
+   },
+   "open_trace": {
+    "n": 50,
+    "p50_ms": 915.2,
+    "p95_ms": 933.0,
+    "errors": 0
+   },
+   "sessions_list": {
+    "n": 12,
+    "p50_ms": 141.7,
+    "p95_ms": 315.1,
+    "errors": 0
+   },
+   "service_card": {
+    "n": 40,
+    "p50_ms": 34.7,
+    "p95_ms": 46.8,
+    "errors": 0
+   },
+   "rss_after_reads_mb": 75.1
+  },
+  "cleanup": {
+   "seconds": 600.0,
+   "status": "TIMEOUT after 600s",
+   "target": "MAX_BYTES=70% of size",
+   "bytes_before": 9650397184,
+   "bytes_after": 9654562536
+  },
+  "ingest_http": {
+   "spans": 1000093,
+   "seconds": 232.4,
+   "spans_per_s": 4304,
+   "http_429_retries": 7530,
+   "http_errors": 0,
+   "workers": 4
+  }
+ }
+}
