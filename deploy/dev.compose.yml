@@ -1,0 +1,28 @@
+services:
+  traceviewer:
+    image: onerock-${ONEROCK_ENV:?ONEROCK_ENV}-traceviewer:latest
+    build:
+      context: ..
+    container_name: onerock-${ONEROCK_ENV:?ONEROCK_ENV}-traceviewer
+    environment:
+      DB_PATH: /data/traces.db
+      EMBED_ORIGINS: ${EMBED_ORIGINS:?EMBED_ORIGINS}
+    volumes:
+      - data:/data
+    networks:
+      default:
+        aliases:
+          - traces.${ONEROCK_ENV:?ONEROCK_ENV}.internal
+    restart: unless-stopped
+    deploy:
+      resources:
+        limits:
+          memory: 256M
+
+volumes:
+  data:
+
+networks:
+  default:
+    name: onerock-${ONEROCK_ENV:?ONEROCK_ENV}
+    external: true

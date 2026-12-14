@@ -1,0 +1,13 @@
+{# Collapsible JSON tree: `{ 6 items`, keys plain, strings red, numbers blue.
+   py: Python literals (None/True/'x'); big: nested containers over 200 chars render closed (Logfire's `[4 items`). #}
+{% macro tree(v, py=false, big=false) -%}
+{%- if v is mapping -%}{%- if v -%}<details class="jt"{{ '' if big == 2 and (v|tojson|length > 200) else ' open' }}><summary><span class="p">{</span> <span class="cnt">{{ v|length }} item{{ '' if v|length == 1 else 's' }}</span></summary><div class="jb">{% for k, x in v.items() %}<div class="jl"><span class="jk">{{ "'" if py else '"' }}{{ k }}{{ "'" if py else '"' }}</span>: {{ tree(x, py, 2 if big else false) }}{{ "," if not loop.last }}</div>{% endfor %}</div><span class="p">}</span></details>{%- else -%}<span class="p">{}</span>{%- endif -%}
+{%- elif v is iterable and v is not string -%}{%- if v|length -%}<details class="jt"{{ '' if big == 2 and (v|tojson|length > 200) else ' open' }}><summary><span class="p">[</span> <span class="cnt">{{ v|length }} item{{ '' if v|length == 1 else 's' }}</span></summary><div class="jb">{% for x in v %}<div class="jl">{{ tree(x, py, 2 if big else false) }}{{ "," if not loop.last }}</div>{% endfor %}</div><span class="p">]</span></details>{%- else -%}<span class="p">[]</span>{%- endif -%}
+{%- elif v is string -%}<span class="js">{{ "'" if py else '"' }}{{ v }}{{ "'" if py else '"' }}</span>
+{%- elif v is none -%}<span class="jn">{{ 'None' if py else 'null' }}</span>
+{%- elif v is sameas true -%}<span class="jn">{{ 'True' if py else 'true' }}</span>
+{%- elif v is sameas false -%}<span class="jn">{{ 'False' if py else 'false' }}</span>
+{%- else -%}<span class="jv">{{ v }}</span>{%- endif -%}
+{%- endmacro %}
+
+{% macro resultview(v) -%}{%- if v is string -%}<pre>{{ v }}</pre>{%- else -%}{{ tree(v, false, 1) }}{%- endif -%}{%- endmacro %}

@@ -1,0 +1,20 @@
+<div id="tree" class="tree"{% if poll %} data-poll{% endif %}{% if auto %} data-auto="{{ auto }}"{% endif %}{% if expand %} data-expand{% endif %}>
+{% for g in groups %}<section class="grp" data-ts="{{ ((g.start_ns or 0) // 1000000) }}" data-svcs="{{ g.services }}" data-errors="{{ g.errors }}">
+{% for r in g.rows %}{% set s = r.span %}{% set k = s.semantic_kind or "other" %}{% set tin = (s.tokens_in or 0) + r.tok_in %}{% set tout = (s.tokens_out or 0) + r.tok_out %}
+<div class="row{% if r.parent and not expand %} hidden{% endif %}" data-id="{{ s.span_id|hexid }}" {% if r.parent %}data-parent="{{ r.parent|hexid }}"{% endif %}{% if r.noise %} data-noise="true"{% endif %}
+     data-ts="{{ ((s.start_ns or 0) // 1000000) }}" data-error="{{ 'true' if s.error else 'false' }}">
+  <span class="time">{{ s.start_ns|clock }}</span>
+  <span class="svc" style="--h:{{ s.service_name|hue }}" title="{{ s.service_name or '-' }}">{{ s.service_name or "-" }}</span>
+  <span class="label">{% for c in r.guides %}<i class="ind{{ ' c' if c }}{{ ' el' if loop.last }}"></i>{% endfor %}
+    {% if r.has_kids %}<button class="box{{ ' err' if r.err_desc or s.error }}" data-n="{{ r.descendants }}" aria-expanded="{{ 'true' if expand else 'false' }}" aria-label="Toggle children">{{ '-' if expand else '+' }}{{ r.descendants }}</button>{% endif %}
+    <svg class="k k-{{ k }}{{ ' err' if s.error }}" viewBox="0 0 16 16" aria-hidden="true"><path d="M8 1.5l6.5 6.5L8 14.5 1.5 8z"/></svg>
+    <a class="spanlink" href="/traces/{{ s.trace_id|hexid }}/spans/{{ s.span_id|hexid }}" data-fragment="/traces/{{ s.trace_id|hexid }}/spans/{{ s.span_id|hexid }}/fragment">{{ r.label }}</a>{% if r.sub %}<span class="sub">{{ r.sub }}</span>{% endif %}</span>
+  <span class="pills">{% if s.error %}<span class="pill exc">exception</span>{% endif %}
+    {% if tin or tout %}<span class="pill tok" title="{{ 'Sum over descendants and self' if r.has_kids else 'Tokens' }}">{% if r.has_kids %}&sum; {% endif %}&#8599;{{ tin }} &#8601;{{ tout }}</span>{% endif %}
+    {% if k == "tool" %}<span class="pill tool"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M10.5 2.5a3 3 0 00-2.8 4L2.5 11.7a1.4 1.4 0 002 2L9.7 8.5a3 3 0 004-2.8l-1.9 1.9-1.6-.4-.4-1.6z"/></svg>tool</span>{% endif %}
+    {% if k == "llm" %}<span class="pill llm"><i></i>LLM</span>{% endif %}
+    {% if s.scope_name %}<span class="pill scope" title="{{ s.scope_name }}">{{ s.scope_name }}</span>{% endif %}</span>
+  <span class="track"><span class="bar" style="left:{{ '%.2f'|format(r.left) }}%;width:{{ '%.2f'|format(r.width) }}%"></span></span>
+  <span class="dur">{{ r.dur|dur }}</span>
+</div>{% endfor %}</section>{% endfor %}
+</div>

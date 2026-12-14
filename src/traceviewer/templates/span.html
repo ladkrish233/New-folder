@@ -1,0 +1,5 @@
+{% extends "base.html" %}{% block title %}Span {{ span.name }}{% endblock %}
+{% block body %}
+<p><a href="/traces/{{ trace_id }}">&larr; trace</a></p>
+<div class="pane-body">{% include "span_fragment.html" %}</div>
+{% endblock %}

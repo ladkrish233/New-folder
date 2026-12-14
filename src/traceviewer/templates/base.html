@@ -1,0 +1,7 @@
+<!doctype html>
+<html lang="en"{% if theme %} data-theme="{{ theme }}"{% endif %}><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>{% block title %}traceviewer{% endblock %}</title>
+<link rel="stylesheet" href="/static/app.css"></head>
+<body class="{% block bodyclass %}{% endblock %}">{% block header %}<header class="top"><a href="/"><svg class="k" viewBox="0 0 16 16" aria-hidden="true"><path d="M8 1.5l6.5 6.5L8 14.5 1.5 8z"/></svg>traceviewer</a></header>{% endblock %}
+{% block main %}<main class="page">{% block body %}{% endblock %}</main>{% endblock %}
+<script src="/static/app.js"></script></body></html>

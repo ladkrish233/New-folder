@@ -1,0 +1,481 @@
+{
+ "openinference/LangGraph": {
+  "name": "LangGraph",
+  "attributes": {
+   "input.value": "{\"messages\": [[\"user\", \"What's on my plate?\"]]}",
+   "input.mime_type": "application/json",
+   "output.value": "{\"messages\": [{\"type\": \"human\", \"data\": {\"content\": \"What's on my plate?\", \"additional_kwargs\": {}, \"response_metadata\": {}, \"type\": \"human\", \"name\": null, \"id\": \"69478c98-44ab-4b1b-949a-1aae6713123b\"}}, {\"type\": \"ai\", \"data\": {\"content\": \"\", \"additional_kwargs\": {}, \"response_metadata\": {}, \"type\": \"ai\", \"name\": null, \"id\": \"lc_run--01a2737d-7cf3-75aa-b5c4-f2096f8eb17d-0\", \"tool_calls\": [{\"name\": \"list_reminders\", \"args\": {\"user\": \"ana\"}, \"id\": \"call_1\", \"type\": \"tool_call\"}, {\"name\": \"list_checkins\", \"args\": {\"user\": \"ana\"}, \"id\": \"call_2\", \"type\": \"tool_call\"}], \"invalid_tool_calls\": [], \"usage_metadata\": {\"input_tokens\": 30, \"output_tokens\": 10, \"total_tokens\": 40}}}, {\"type\": \"tool\", \"data\": {\"content\": \"1. call mum; 2. pay rent\", \"additional_kwargs\": {}, \"response_metadata\": {}, \"type\": \"tool\", \"name\": \"list_reminders\", \"id\": \"lc_6b637053-6b61-4b97-b621-b296e3d9d2f4\", \"tool_call_id\": \"call_1\", \"artifact\": null, \"status\": \"success\"}}, {\"type\": \"tool\", \"data\": {\"content\": \"checkins backend down\", \"additional_kwargs\": {}, \"response_metadata\": {}, \"type\": \"tool\", \"name\": \"list_checkins\", \"id\": \"lc_51f49fec-9349-49ff-b6c1-07ee95a4292d\", \"tool_call_id\": \"call_2\", \"artifact\": null, \"status\": \"error\"}}, {\"type\": \"ai\", \"data\": {\"content\": \"You have 2 reminders; check-ins are unavailable.\", \"additional_kwargs\": {}, \"response_metadata\": {}, \"type\": \"ai\", \"name\": null, \"id\": \"lc_run--01a2737d-7d08-75c4-abee-862fe8f716c7-0\", \"tool_calls\": [], \"invalid_tool_calls\": [], \"usage_metadata\": {\"input_tokens\": 60, \"output_tokens\": 12, \"total_tokens\": 72}}}]}",
+   "output.mime_type": "application/json",
+   "llm.input_messages.0.message.role": "user",
+   "llm.input_messages.0.message.content": "What's on my plate?",
+   "session.id": "lc-sess-openinference",
+   "metadata": "{\"ls_integration\": \"langchain_create_agent\", \"session_id\": \"lc-sess-openinference\", \"thread_id\": \"lc-sess-openinference\"}",
+   "openinference.span.kind": "CHAIN"
+  },
+  "error": false
+ },
+ "openinference/model": {
+  "name": "model",
+  "attributes": {
+   "input.value": "{\"messages\": [{\"type\": \"human\", \"data\": {\"content\": \"What's on my plate?\", \"additional_kwargs\": {}, \"response_metadata\": {}, \"type\": \"human\", \"name\": null, \"id\": \"69478c98-44ab-4b1b-949a-1aae6713123b\"}}]}",
+   "input.mime_type": "application/json",
+   "output.value": "[{\"graph\": null, \"update\": {\"messages\": [{\"type\": \"ai\", \"data\": {\"content\": \"\", \"additional_kwargs\": {}, \"response_metadata\": {}, \"type\": \"ai\", \"name\": null, \"id\": \"lc_run--01a2737d-7cf3-75aa-b5c4-f2096f8eb17d-0\", \"tool_calls\": [{\"name\": \"list_reminders\", \"args\": {\"user\": \"ana\"}, \"id\": \"call_1\", \"type\": \"tool_call\"}, {\"name\": \"list_checkins\", \"args\": {\"user\": \"ana\"}, \"id\": \"call_2\", \"type\": \"tool_call\"}], \"invalid_tool_calls\": [], \"usage_metadata\": {\"input_tokens\": 30, \"output_tokens\": 10, \"total_tokens\": 40}}}]}, \"resume\": null, \"goto\": []}]",
+   "output.mime_type": "application/json",
+   "llm.input_messages.0.message.role": "user",
+   "llm.input_messages.0.message.content": "What's on my plate?",
+   "session.id": "lc-sess-openinference",
+   "metadata": "{\"ls_integration\": \"langchain_create_agent\", \"session_id\": \"lc-sess-openinference\", \"thread_id\": \"lc-sess-openinference\", \"langgraph_step\": 1, \"langgraph_node\": \"model\", \"langgraph_triggers\": [\"branch:to:model\"], \"langgraph_path\": [\"__pregel_pull\", \"model\"], \"langgraph_checkpoint_ns\": \"model:b3e79fc8-b09c-e7f3-7796-152a0c2f64d1\"}",
+   "openinference.span.kind": "CHAIN"
+  },
+  "error": false
+ },
+ "openinference/M#1": {
+  "name": "M",
+  "attributes": {
+   "input.value": "{\"messages\": [[{\"lc\": 1, \"type\": \"constructor\", \"id\": [\"langchain\", \"schema\", \"messages\", \"SystemMessage\"], \"kwargs\": {\"content\": \"You are a helpful assistant.\", \"type\": \"system\", \"id\": \"lc_44a1edd3-cce5-4942-a172-0fa1a4b9c325\"}}, {\"lc\": 1, \"type\": \"constructor\", \"id\": [\"langchain\", \"schema\", \"messages\", \"HumanMessage\"], \"kwargs\": {\"content\": \"What's on my plate?\", \"type\": \"human\", \"id\": \"69478c98-44ab-4b1b-949a-1aae6713123b\"}}]]}",
+   "input.mime_type": "application/json",
+   "output.value": "{\"generations\": [[{\"text\": \"\", \"generation_info\": null, \"type\": \"ChatGeneration\", \"message\": {\"lc\": 1, \"type\": \"constructor\", \"id\": [\"langchain\", \"schema\", \"messages\", \"AIMessage\"], \"kwargs\": {\"content\": \"\", \"type\": \"ai\", \"id\": \"lc_run--01a2737d-7cf3-75aa-b5c4-f2096f8eb17d-0\", \"tool_calls\": [{\"name\": \"list_reminders\", \"args\": {\"user\": \"ana\"}, \"id\": \"call_1\", \"type\": \"tool_call\"}, {\"name\": \"list_checkins\", \"args\": {\"user\": \"ana\"}, \"id\": \"call_2\", \"type\": \"tool_call\"}], \"usage_metadata\": {\"input_tokens\": 30, \"output_tokens\": 10, \"total_tokens\": 40}, \"invalid_tool_calls\": []}}}]], \"llm_output\": null, \"run\": null, \"type\": \"LLMResult\"}",
+   "output.mime_type": "application/json",
+   "llm.input_messages.0.message.role": "system",
+   "llm.input_messages.0.message.content": "You are a helpful assistant.",
+   "llm.input_messages.1.message.role": "user",
+   "llm.input_messages.1.message.content": "What's on my plate?",
+   "llm.output_messages.0.message.role": "assistant",
+   "llm.output_messages.0.message.tool_calls.0.tool_call.id": "call_1",
+   "llm.output_messages.0.message.tool_calls.0.tool_call.function.name": "list_reminders",
+   "llm.output_messages.0.message.tool_calls.0.tool_call.function.arguments": "{\"user\": \"ana\"}",
+   "llm.output_messages.0.message.tool_calls.1.tool_call.id": "call_2",
+   "llm.output_messages.0.message.tool_calls.1.tool_call.function.name": "list_checkins",
+   "llm.output_messages.0.message.tool_calls.1.tool_call.function.arguments": "{\"user\": \"ana\"}",
+   "llm.invocation_parameters": "{\"_type\": \"generic-fake-chat-model\", \"stop\": null}",
+   "llm.token_count.prompt": 30,
+   "llm.token_count.completion": 10,
+   "llm.token_count.total": 40,
+   "llm.provider": "m",
+   "session.id": "lc-sess-openinference",
+   "metadata": "{\"ls_integration\": \"langchain_chat_model\", \"session_id\": \"lc-sess-openinference\", \"thread_id\": \"lc-sess-openinference\", \"langgraph_step\": 1, \"langgraph_node\": \"model\", \"langgraph_triggers\": [\"branch:to:model\"], \"langgraph_path\": [\"__pregel_pull\", \"model\"], \"langgraph_checkpoint_ns\": \"model:b3e79fc8-b09c-e7f3-7796-152a0c2f64d1\", \"checkpoint_ns\": \"model:b3e79fc8-b09c-e7f3-7796-152a0c2f64d1\", \"ls_provider\": \"m\", \"ls_model_type\": \"chat\", \"lc_versions\": {\"langchain-core\": \"1.9.4\", \"langchain\": \"1.6.0\"}}",
+   "openinference.span.kind": "LLM"
+  },
+  "error": false
+ },
+ "openinference/tools": {
+  "name": "tools",
+  "attributes": {
+   "input.value": "[{\"name\": \"list_reminders\", \"args\": {\"user\": \"ana\"}, \"id\": \"call_1\", \"type\": \"tool_call\"}]",
+   "input.mime_type": "application/json",
+   "output.value": "{\"messages\": [{\"type\": \"tool\", \"data\": {\"content\": \"1. call mum; 2. pay rent\", \"additional_kwargs\": {}, \"response_metadata\": {}, \"type\": \"tool\", \"name\": \"list_reminders\", \"id\": \"lc_6b637053-6b61-4b97-b621-b296e3d9d2f4\", \"tool_call_id\": \"call_1\", \"artifact\": null, \"status\": \"success\"}}]}",
+   "output.mime_type": "application/json",
+   "session.id": "lc-sess-openinference",
+   "metadata": "{\"ls_integration\": \"langchain_create_agent\", \"session_id\": \"lc-sess-openinference\", \"thread_id\": \"lc-sess-openinference\", \"langgraph_step\": 2, \"langgraph_node\": \"tools\", \"langgraph_triggers\": [\"__pregel_push\"], \"langgraph_path\": [\"__pregel_push\", 0, false], \"langgraph_checkpoint_ns\": \"tools:fa1f8290-05dc-a3da-d462-012c7a6954b6\"}",
+   "openinference.span.kind": "CHAIN"
+  },
+  "error": false
+ },
+ "openinference/list_reminders": {
+  "name": "list_reminders",
+  "attributes": {
+   "input.value": "ana",
+   "output.value": "{\"type\": \"tool\", \"data\": {\"content\": \"1. call mum; 2. pay rent\", \"additional_kwargs\": {}, \"response_metadata\": {}, \"type\": \"tool\", \"name\": \"list_reminders\", \"id\": \"lc_6b637053-6b61-4b97-b621-b296e3d9d2f4\", \"tool_call_id\": \"call_1\", \"artifact\": null, \"status\": \"success\"}}",
+   "output.mime_type": "application/json",
+   "tool.name": "list_reminders",
+   "tool.description": "List reminders for a user.",
+   "session.id": "lc-sess-openinference",
+   "metadata": "{\"ls_integration\": \"langchain_create_agent\", \"session_id\": \"lc-sess-openinference\", \"thread_id\": \"lc-sess-openinference\", \"langgraph_step\": 2, \"langgraph_node\": \"tools\", \"langgraph_triggers\": [\"__pregel_push\"], \"langgraph_path\": [\"__pregel_push\", 0, false], \"langgraph_checkpoint_ns\": \"tools:fa1f8290-05dc-a3da-d462-012c7a6954b6\", \"checkpoint_ns\": \"tools:fa1f8290-05dc-a3da-d462-012c7a6954b6\"}",
+   "openinference.span.kind": "TOOL"
+  },
+  "error": false
+ },
+ "openinference/list_checkins": {
+  "name": "list_checkins",
+  "attributes": {
+   "input.value": "ana",
+   "output.value": "{\"type\": \"tool\", \"data\": {\"content\": \"checkins backend down\", \"additional_kwargs\": {}, \"response_metadata\": {}, \"type\": \"tool\", \"name\": \"list_checkins\", \"id\": \"lc_51f49fec-9349-49ff-b6c1-07ee95a4292d\", \"tool_call_id\": \"call_2\", \"artifact\": null, \"status\": \"error\"}}",
+   "output.mime_type": "application/json",
+   "tool.name": "list_checkins",
+   "tool.description": "List checkins for a user.",
+   "session.id": "lc-sess-openinference",
+   "metadata": "{\"ls_integration\": \"langchain_create_agent\", \"session_id\": \"lc-sess-openinference\", \"thread_id\": \"lc-sess-openinference\", \"langgraph_step\": 2, \"langgraph_node\": \"tools\", \"langgraph_triggers\": [\"__pregel_push\"], \"langgraph_path\": [\"__pregel_push\", 1, false], \"langgraph_checkpoint_ns\": \"tools:bac04b01-0d6a-1ab8-851a-502762b44aff\", \"checkpoint_ns\": \"tools:bac04b01-0d6a-1ab8-851a-502762b44aff\"}",
+   "openinference.span.kind": "TOOL"
+  },
+  "error": false
+ },
+ "openinference/M#2": {
+  "name": "M",
+  "attributes": {
+   "input.value": "{\"messages\": [[{\"lc\": 1, \"type\": \"constructor\", \"id\": [\"langchain\", \"schema\", \"messages\", \"SystemMessage\"], \"kwargs\": {\"content\": \"You are a helpful assistant.\", \"type\": \"system\", \"id\": \"lc_44a1edd3-cce5-4942-a172-0fa1a4b9c325\"}}, {\"lc\": 1, \"type\": \"constructor\", \"id\": [\"langchain\", \"schema\", \"messages\", \"HumanMessage\"], \"kwargs\": {\"content\": \"What's on my plate?\", \"type\": \"human\", \"id\": \"69478c98-44ab-4b1b-949a-1aae6713123b\"}}, {\"lc\": 1, \"type\": \"constructor\", \"id\": [\"langchain\", \"schema\", \"messages\", \"AIMessage\"], \"kwargs\": {\"content\": \"\", \"type\": \"ai\", \"id\": \"lc_run--01a2737d-7cf3-75aa-b5c4-f2096f8eb17d-0\", \"tool_calls\": [{\"name\": \"list_reminders\", \"args\": {\"user\": \"ana\"}, \"id\": \"call_1\", \"type\": \"tool_call\"}, {\"name\": \"list_checkins\", \"args\": {\"user\": \"ana\"}, \"id\": \"call_2\", \"type\": \"tool_call\"}], \"usage_metadata\": {\"input_tokens\": 30, \"output_tokens\": 10, \"total_tokens\": 40}, \"invalid_tool_calls\": []}}, {\"lc\": 1, \"type\": \"constructor\", \"id\": [\"langchain\", \"schema\", \"messages\", \"ToolMessage\"], \"kwargs\": {\"content\": \"1. call mum; 2. pay rent\", \"type\": \"tool\", \"name\": \"list_reminders\", \"id\": \"lc_6b637053-6b61-4b97-b621-b296e3d9d2f4\", \"tool_call_id\": \"call_1\", \"status\": \"success\"}}, {\"lc\": 1, \"type\": \"constructor\", \"id\": [\"langchain\", \"schema\", \"messages\", \"ToolMessage\"], \"kwargs\": {\"content\": \"checkins backend down\", \"type\": \"tool\", \"name\": \"list_checkins\", \"id\": \"lc_51f49fec-9349-49ff-b6c1-07ee95a4292d\", \"tool_call_id\": \"call_2\", \"status\": \"error\"}}]]}",
+   "input.mime_type": "application/json",
+   "output.value": "{\"generations\": [[{\"text\": \"You have 2 reminders; check-ins are unavailable.\", \"generation_info\": null, \"type\": \"ChatGeneration\", \"message\": {\"lc\": 1, \"type\": \"constructor\", \"id\": [\"langchain\", \"schema\", \"messages\", \"AIMessage\"], \"kwargs\": {\"content\": \"You have 2 reminders; check-ins are unavailable.\", \"type\": \"ai\", \"id\": \"lc_run--01a2737d-7d08-75c4-abee-862fe8f716c7-0\", \"usage_metadata\": {\"input_tokens\": 60, \"output_tokens\": 12, \"total_tokens\": 72}, \"tool_calls\": [], \"invalid_tool_calls\": []}}}]], \"llm_output\": null, \"run\": null, \"type\": \"LLMResult\"}",
+   "output.mime_type": "application/json",
+   "llm.input_messages.0.message.role": "system",
+   "llm.input_messages.0.message.content": "You are a helpful assistant.",
+   "llm.input_messages.1.message.role": "user",
+   "llm.input_messages.1.message.content": "What's on my plate?",
+   "llm.input_messages.2.message.role": "assistant",
+   "llm.input_messages.2.message.tool_calls.0.tool_call.id": "call_1",
+   "llm.input_messages.2.message.tool_calls.0.tool_call.function.name": "list_reminders",
+   "llm.input_messages.2.message.tool_calls.0.tool_call.function.arguments": "{\"user\": \"ana\"}",
+   "llm.input_messages.2.message.tool_calls.1.tool_call.id": "call_2",
+   "llm.input_messages.2.message.tool_calls.1.tool_call.function.name": "list_checkins",
+   "llm.input_messages.2.message.tool_calls.1.tool_call.function.arguments": "{\"user\": \"ana\"}",
+   "llm.input_messages.3.message.role": "tool",
+   "llm.input_messages.3.message.content": "1. call mum; 2. pay rent",
+   "llm.input_messages.3.message.tool_call_id": "call_1",
+   "llm.input_messages.3.message.name": "list_reminders",
+   "llm.input_messages.4.message.role": "tool",
+   "llm.input_messages.4.message.content": "checkins backend down",
+   "llm.input_messages.4.message.tool_call_id": "call_2",
+   "llm.input_messages.4.message.name": "list_checkins",
+   "llm.output_messages.0.message.role": "assistant",
+   "llm.output_messages.0.message.content": "You have 2 reminders; check-ins are unavailable.",
+   "llm.invocation_parameters": "{\"_type\": \"generic-fake-chat-model\", \"stop\": null}",
+   "llm.token_count.prompt": 60,
+   "llm.token_count.completion": 12,
+   "llm.token_count.total": 72,
+   "llm.provider": "m",
+   "session.id": "lc-sess-openinference",
+   "metadata": "{\"ls_integration\": \"langchain_chat_model\", \"session_id\": \"lc-sess-openinference\", \"thread_id\": \"lc-sess-openinference\", \"langgraph_step\": 3, \"langgraph_node\": \"model\", \"langgraph_triggers\": [\"branch:to:model\"], \"langgraph_path\": [\"__pregel_pull\", \"model\"], \"langgraph_checkpoint_ns\": \"model:9533d1a5-7036-4992-8aa4-18a1a035b0a2\", \"checkpoint_ns\": \"model:9533d1a5-7036-4992-8aa4-18a1a035b0a2\", \"ls_provider\": \"m\", \"ls_model_type\": \"chat\", \"lc_versions\": {\"langchain-core\": \"1.9.4\", \"langchain\": \"1.6.0\"}}",
+   "openinference.span.kind": "LLM"
+  },
+  "error": false
+ },
+ "traceloop/invoke_agent LangGraph": {
+  "name": "invoke_agent LangGraph",
+  "attributes": {
+   "gen_ai.provider.name": "langgraph",
+   "gen_ai.operation.name": "invoke_agent",
+   "gen_ai.agent.name": "LangGraph",
+   "gen_ai.conversation.id": "lc-sess-traceloop",
+   "gen_ai.workflow.nodes": [
+    "model",
+    "tools"
+   ],
+   "gen_ai.workflow.edges": [
+    "model -> tools",
+    "tools -> model"
+   ]
+  },
+  "error": false
+ },
+ "traceloop/LangGraph.workflow": {
+  "name": "LangGraph.workflow",
+  "attributes": {
+   "traceloop.workflow.name": "LangGraph",
+   "traceloop.entity.path": "",
+   "traceloop.association.properties.ls_integration": "langchain_create_agent",
+   "traceloop.association.properties.session_id": "lc-sess-traceloop",
+   "traceloop.association.properties.thread_id": "lc-sess-traceloop",
+   "traceloop.span.kind": "workflow",
+   "traceloop.entity.name": "LangGraph",
+   "gen_ai.provider.name": "langgraph",
+   "gen_ai.operation.name": "invoke_agent",
+   "gen_ai.agent.name": "LangGraph",
+   "gen_ai.agent.id": "01a2737d-7fad-7613-9bf1-b1d70ccb9c6f",
+   "traceloop.entity.input": "{\"inputs\": {\"messages\": [[\"user\", \"What's on my plate?\"]]}, \"tags\": [], \"metadata\": {\"ls_integration\": \"langchain_create_agent\", \"session_id\": \"lc-sess-traceloop\", \"thread_id\": \"lc-sess-traceloop\"}, \"kwargs\": {\"name\": \"LangGraph\"}}",
+   "gen_ai.task.input": "{\"inputs\": {\"messages\": [[\"user\", \"What's on my plate?\"]]}, \"tags\": [], \"metadata\": {\"ls_integration\": \"langchain_create_agent\", \"session_id\": \"lc-sess-traceloop\", \"thread_id\": \"lc-sess-traceloop\"}, \"kwargs\": {\"name\": \"LangGraph\"}}",
+   "gen_ai.task.status": "success",
+   "traceloop.entity.output": "{\"outputs\": {\"messages\": [{\"lc\": 1, \"type\": \"constructor\", \"id\": [\"langchain\", \"schema\", \"messages\", \"HumanMessage\"], \"kwargs\": {\"content\": \"What's on my plate?\", \"type\": \"human\", \"id\": \"db8badb1-84d4-450a-8e67-40d49408e547\"}}, {\"lc\": 1, \"type\": \"constructor\", \"id\": [\"langchain\", \"schema\", \"messages\", \"AIMessage\"], \"kwargs\": {\"content\": \"\", \"type\": \"ai\", \"id\": \"lc_run--01a2737d-7faf-76a0-b4e2-1e12a3836803-0\", \"tool_calls\": [{\"name\": \"list_reminders\", \"args\": {\"user\": \"ana\"}, \"id\": \"call_1\", \"type\": \"tool_call\"}, {\"name\": \"list_checkins\", \"args\": {\"user\": \"ana\"}, \"id\": \"call_2\", \"type\": \"tool_call\"}], \"usage_metadata\": {\"input_tokens\": 30, \"output_tokens\": 10, \"total_tokens\": 40}, \"invalid_tool_calls\": []}}, {\"lc\": 1, \"type\": \"constructor\", \"id\": [\"langchain\", \"schema\", \"messages\", \"ToolMessage\"], \"kwargs\": {\"content\": \"1. call mum; 2. pay rent\", \"type\": \"tool\", \"name\": \"list_reminders\", \"id\": \"lc_b13a2856-d0ea-4665-9597-26a2c03d28ad\", \"tool_call_id\": \"call_1\", \"status\": \"success\"}}, {\"lc\": 1, \"type\": \"constructor\", \"id\": [\"langchain\", \"schema\", \"messages\", \"ToolMessage\"], \"kwargs\": {\"content\": \"checkins backend down\", \"type\": \"tool\", \"name\": \"list_checkins\", \"id\": \"lc_005a40a5-83bc-433b-9487-0babaeb30f8e\", \"tool_call_id\": \"call_2\", \"status\": \"error\"}}, {\"lc\": 1, \"type\": \"constructor\", \"id\": [\"langchain\", \"schema\", \"messages\", \"AIMessage\"], \"kwargs\": {\"content\": \"You have 2 reminders; check-ins are unavailable.\", \"type\": \"ai\", \"id\": \"lc_run--01a2737d-7fbe-77f0-857b-d23f4ae78575-0\", \"usage_metadata\": {\"input_tokens\": 60, \"output_tokens\": 12, \"total_tokens\": 72}, \"tool_calls\": [], \"invalid_tool_calls\": []}}]}, \"kwargs\": {\"tags\": []}}",
+   "gen_ai.task.output": "{\"outputs\": {\"messages\": [{\"lc\": 1, \"type\": \"constructor\", \"id\": [\"langchain\", \"schema\", \"messages\", \"HumanMessage\"], \"kwargs\": {\"content\": \"What's on my plate?\", \"type\": \"human\", \"id\": \"db8badb1-84d4-450a-8e67-40d49408e547\"}}, {\"lc\": 1, \"type\": \"constructor\", \"id\": [\"langchain\", \"schema\", \"messages\", \"AIMessage\"], \"kwargs\": {\"content\": \"\", \"type\": \"ai\", \"id\": \"lc_run--01a2737d-7faf-76a0-b4e2-1e12a3836803-0\", \"tool_calls\": [{\"name\": \"list_reminders\", \"args\": {\"user\": \"ana\"}, \"id\": \"call_1\", \"type\": \"tool_call\"}, {\"name\": \"list_checkins\", \"args\": {\"user\": \"ana\"}, \"id\": \"call_2\", \"type\": \"tool_call\"}], \"usage_metadata\": {\"input_tokens\": 30, \"output_tokens\": 10, \"total_tokens\": 40}, \"invalid_tool_calls\": []}}, {\"lc\": 1, \"type\": \"constructor\", \"id\": [\"langchain\", \"schema\", \"messages\", \"ToolMessage\"], \"kwargs\": {\"content\": \"1. call mum; 2. pay rent\", \"type\": \"tool\", \"name\": \"list_reminders\", \"id\": \"lc_b13a2856-d0ea-4665-9597-26a2c03d28ad\", \"tool_call_id\": \"call_1\", \"status\": \"success\"}}, {\"lc\": 1, \"type\": \"constructor\", \"id\": [\"langchain\", \"schema\", \"messages\", \"ToolMessage\"], \"kwargs\": {\"content\": \"checkins backend down\", \"type\": \"tool\", \"name\": \"list_checkins\", \"id\": \"lc_005a40a5-83bc-433b-9487-0babaeb30f8e\", \"tool_call_id\": \"call_2\", \"status\": \"error\"}}, {\"lc\": 1, \"type\": \"constructor\", \"id\": [\"langchain\", \"schema\", \"messages\", \"AIMessage\"], \"kwargs\": {\"content\": \"You have 2 reminders; check-ins are unavailable.\", \"type\": \"ai\", \"id\": \"lc_run--01a2737d-7fbe-77f0-857b-d23f4ae78575-0\", \"usage_metadata\": {\"input_tokens\": 60, \"output_tokens\": 12, \"total_tokens\": 72}, \"tool_calls\": [], \"invalid_tool_calls\": []}}]}, \"kwargs\": {\"tags\": []}}"
+  },
+  "error": false
+ },
+ "traceloop/M.chat#1": {
+  "name": "M.chat",
+  "attributes": {
+   "traceloop.workflow.name": "LangGraph",
+   "traceloop.entity.path": "model",
+   "traceloop.association.properties.ls_integration": "langchain_chat_model",
+   "traceloop.association.properties.session_id": "lc-sess-traceloop",
+   "traceloop.association.properties.thread_id": "lc-sess-traceloop",
+   "traceloop.association.properties.langgraph_step": 1,
+   "traceloop.association.properties.langgraph_node": "model",
+   "traceloop.association.properties.langgraph_triggers": [
+    "branch:to:model"
+   ],
+   "traceloop.association.properties.langgraph_path": [
+    "__pregel_pull",
+    "model"
+   ],
+   "traceloop.association.properties.langgraph_checkpoint_ns": "model:2051b69a-819e-29b4-6a26-c555a52a327d",
+   "traceloop.association.properties.checkpoint_ns": "model:2051b69a-819e-29b4-6a26-c555a52a327d",
+   "traceloop.association.properties.ls_provider": "m",
+   "traceloop.association.properties.ls_model_type": "chat",
+   "traceloop.association.properties.lc_versions": "{\"langchain-core\": \"1.9.4\", \"langchain\": \"1.6.0\"}",
+   "gen_ai.provider.name": "langchain",
+   "gen_ai.operation.name": "chat",
+   "gen_ai.request.model": "unknown",
+   "gen_ai.response.model": "unknown",
+   "gen_ai.usage.input_tokens": 30,
+   "gen_ai.usage.output_tokens": 10,
+   "gen_ai.usage.total_tokens": 40
+  },
+  "error": false
+ },
+ "traceloop/execute_tool list_reminders": {
+  "name": "execute_tool list_reminders",
+  "attributes": {
+   "traceloop.workflow.name": "LangGraph",
+   "traceloop.entity.path": "tools",
+   "traceloop.association.properties.ls_integration": "langchain_create_agent",
+   "traceloop.association.properties.session_id": "lc-sess-traceloop",
+   "traceloop.association.properties.thread_id": "lc-sess-traceloop",
+   "traceloop.association.properties.langgraph_step": 2,
+   "traceloop.association.properties.langgraph_node": "tools",
+   "traceloop.association.properties.langgraph_triggers": [
+    "__pregel_push"
+   ],
+   "traceloop.association.properties.langgraph_path": [
+    "__pregel_push",
+    "0",
+    "False"
+   ],
+   "traceloop.association.properties.langgraph_checkpoint_ns": "tools:b780ecb1-8fdd-ea23-848d-aedf278824c2",
+   "traceloop.association.properties.checkpoint_ns": "tools:b780ecb1-8fdd-ea23-848d-aedf278824c2",
+   "traceloop.span.kind": "tool",
+   "traceloop.entity.name": "list_reminders",
+   "gen_ai.provider.name": "langgraph",
+   "gen_ai.operation.name": "execute_tool",
+   "gen_ai.tool.name": "list_reminders",
+   "gen_ai.tool.type": "function",
+   "gen_ai.tool.description": "List reminders for a user.",
+   "traceloop.entity.input": "{\"input_str\": \"{'user': 'ana'}\", \"tags\": [\"seq:step:1\"], \"metadata\": {\"ls_integration\": \"langchain_create_agent\", \"session_id\": \"lc-sess-traceloop\", \"thread_id\": \"lc-sess-traceloop\", \"langgraph_step\": 2, \"langgraph_node\": \"tools\", \"langgraph_triggers\": [\"__pregel_push\"], \"langgraph_path\": [\"__pregel_push\", 0, false], \"langgraph_checkpoint_ns\": \"tools:b780ecb1-8fdd-ea23-848d-aedf278824c2\", \"checkpoint_ns\": \"tools:b780ecb1-8fdd-ea23-848d-aedf278824c2\"}, \"inputs\": {\"user\": \"ana\"}, \"kwargs\": {\"color\": \"green\", \"name\": null, \"tool_call_id\": \"call_1\"}}",
+   "gen_ai.task.status": "success",
+   "traceloop.entity.output": "{\"output\": {\"lc\": 1, \"type\": \"constructor\", \"id\": [\"langchain\", \"schema\", \"messages\", \"ToolMessage\"], \"kwargs\": {\"content\": \"1. call mum; 2. pay rent\", \"type\": \"tool\", \"name\": \"list_reminders\", \"id\": \"lc_b13a2856-d0ea-4665-9597-26a2c03d28ad\", \"tool_call_id\": \"call_1\", \"status\": \"success\"}}, \"kwargs\": {\"tags\": [\"seq:step:1\"], \"color\": \"green\", \"name\": \"list_reminders\"}}"
+  },
+  "error": false
+ },
+ "traceloop/execute_tool list_checkins": {
+  "name": "execute_tool list_checkins",
+  "attributes": {
+   "traceloop.workflow.name": "LangGraph",
+   "traceloop.entity.path": "tools",
+   "traceloop.association.properties.ls_integration": "langchain_create_agent",
+   "traceloop.association.properties.session_id": "lc-sess-traceloop",
+   "traceloop.association.properties.thread_id": "lc-sess-traceloop",
+   "traceloop.association.properties.langgraph_step": 2,
+   "traceloop.association.properties.langgraph_node": "tools",
+   "traceloop.association.properties.langgraph_triggers": [
+    "__pregel_push"
+   ],
+   "traceloop.association.properties.langgraph_path": [
+    "__pregel_push",
+    "1",
+    "False"
+   ],
+   "traceloop.association.properties.langgraph_checkpoint_ns": "tools:4f5526c3-3515-05da-a732-6906fc2a2fc8",
+   "traceloop.association.properties.checkpoint_ns": "tools:4f5526c3-3515-05da-a732-6906fc2a2fc8",
+   "traceloop.span.kind": "tool",
+   "traceloop.entity.name": "list_checkins",
+   "gen_ai.provider.name": "langgraph",
+   "gen_ai.operation.name": "execute_tool",
+   "gen_ai.tool.name": "list_checkins",
+   "gen_ai.tool.type": "function",
+   "gen_ai.tool.description": "List checkins for a user.",
+   "traceloop.entity.input": "{\"input_str\": \"{'user': 'ana'}\", \"tags\": [\"seq:step:1\"], \"metadata\": {\"ls_integration\": \"langchain_create_agent\", \"session_id\": \"lc-sess-traceloop\", \"thread_id\": \"lc-sess-traceloop\", \"langgraph_step\": 2, \"langgraph_node\": \"tools\", \"langgraph_triggers\": [\"__pregel_push\"], \"langgraph_path\": [\"__pregel_push\", 1, false], \"langgraph_checkpoint_ns\": \"tools:4f5526c3-3515-05da-a732-6906fc2a2fc8\", \"checkpoint_ns\": \"tools:4f5526c3-3515-05da-a732-6906fc2a2fc8\"}, \"inputs\": {\"user\": \"ana\"}, \"kwargs\": {\"color\": \"green\", \"name\": null, \"tool_call_id\": \"call_2\"}}",
+   "gen_ai.task.status": "success",
+   "traceloop.entity.output": "{\"output\": {\"lc\": 1, \"type\": \"constructor\", \"id\": [\"langchain\", \"schema\", \"messages\", \"ToolMessage\"], \"kwargs\": {\"content\": \"checkins backend down\", \"type\": \"tool\", \"name\": \"list_checkins\", \"id\": \"lc_005a40a5-83bc-433b-9487-0babaeb30f8e\", \"tool_call_id\": \"call_2\", \"status\": \"error\"}}, \"kwargs\": {\"tags\": [\"seq:step:1\"], \"color\": \"green\", \"name\": \"list_checkins\"}}"
+  },
+  "error": false
+ },
+ "traceloop/M.chat#2": {
+  "name": "M.chat",
+  "attributes": {
+   "traceloop.workflow.name": "LangGraph",
+   "traceloop.entity.path": "model",
+   "traceloop.association.properties.ls_integration": "langchain_chat_model",
+   "traceloop.association.properties.session_id": "lc-sess-traceloop",
+   "traceloop.association.properties.thread_id": "lc-sess-traceloop",
+   "traceloop.association.properties.langgraph_step": 3,
+   "traceloop.association.properties.langgraph_node": "model",
+   "traceloop.association.properties.langgraph_triggers": [
+    "branch:to:model"
+   ],
+   "traceloop.association.properties.langgraph_path": [
+    "__pregel_pull",
+    "model"
+   ],
+   "traceloop.association.properties.langgraph_checkpoint_ns": "model:7a382aa6-5ec0-953c-ce24-52fd19b20b2d",
+   "traceloop.association.properties.checkpoint_ns": "model:7a382aa6-5ec0-953c-ce24-52fd19b20b2d",
+   "traceloop.association.properties.ls_provider": "m",
+   "traceloop.association.properties.ls_model_type": "chat",
+   "traceloop.association.properties.lc_versions": "{\"langchain-core\": \"1.9.4\", \"langchain\": \"1.6.0\"}",
+   "gen_ai.provider.name": "langchain",
+   "gen_ai.operation.name": "chat",
+   "gen_ai.request.model": "unknown",
+   "gen_ai.response.model": "unknown",
+   "gen_ai.usage.input_tokens": 60,
+   "gen_ai.usage.output_tokens": 12,
+   "gen_ai.usage.total_tokens": 72
+  },
+  "error": false
+ },
+ "langsmith/LangGraph": {
+  "name": "LangGraph",
+  "attributes": {
+   "langsmith.span.kind": "chain",
+   "langsmith.trace.name": "LangGraph",
+   "langsmith.trace.session_name": "default",
+   "gen_ai.operation.name": "chain",
+   "gen_ai.system": "langchain",
+   "langsmith.metadata.ls_integration": "langchain_create_agent",
+   "langsmith.metadata.session_id": "lc-sess-langsmith",
+   "langsmith.metadata.thread_id": "lc-sess-langsmith",
+   "langsmith.metadata.LANGSMITH_OTEL_ENABLED": "true",
+   "langsmith.metadata.LANGSMITH_TRACING": "true",
+   "langsmith.metadata.LANGSMITH_OTEL_ONLY": "true",
+   "gen_ai.prompt": "{\"messages\":[[\"user\",\"What's on my plate?\"]]}",
+   "gen_ai.completion": "{\"messages\":[{\"content\":\"What's on my plate?\",\"additional_kwargs\":{},\"response_metadata\":{},\"type\":\"human\",\"id\":\"da090314-068c-4035-9050-283ac0e34b7b\"},{\"content\":\"\",\"additional_kwargs\":{},\"response_metadata\":{},\"type\":\"ai\",\"id\":\"lc_run--01a2737d-823e-7718-aa0e-41d7ca519da5-0\",\"tool_calls\":[{\"name\":\"list_reminders\",\"args\":{\"user\":\"ana\"},\"id\":\"call_1\",\"type\":\"tool_call\"},{\"name\":\"list_checkins\",\"args\":{\"user\":\"ana\"},\"id\":\"call_2\",\"type\":\"tool_call\"}],\"invalid_tool_calls\":[],\"usage_metadata\":{\"input_tokens\":30,\"output_tokens\":10,\"total_tokens\":40}},{\"content\":\"1. call mum; 2. pay rent\",\"additional_kwargs\":{},\"response_metadata\":{},\"type\":\"tool\",\"name\":\"list_reminders\",\"id\":\"lc_82e8572b-a815-4bbd-ac20-a8f596f4eaca\",\"tool_call_id\":\"call_1\",\"status\":\"success\"},{\"content\":\"checkins backend down\",\"additional_kwargs\":{},\"response_metadata\":{},\"type\":\"tool\",\"name\":\"list_checkins\",\"id\":\"lc_13266d20-0044-4530-bac5-f875b8909fae\",\"tool_call_id\":\"call_2\",\"status\":\"error\"},{\"content\":\"You have 2 reminders; check-ins are unavailable.\",\"additional_kwargs\":{},\"response_metadata\":{},\"type\":\"ai\",\"id\":\"lc_run--01a2737d-8244-770f-8437-023d623065b1-0\",\"tool_calls\":[],\"invalid_tool_calls\":[],\"usage_metadata\":{\"input_tokens\":60,\"output_tokens\":12,\"total_tokens\":72}}]}"
+  },
+  "error": false
+ },
+ "langsmith/M#1": {
+  "name": "M",
+  "attributes": {
+   "langsmith.span.kind": "llm",
+   "langsmith.trace.name": "M",
+   "langsmith.trace.session_name": "default",
+   "gen_ai.operation.name": "chat",
+   "gen_ai.system": "langchain",
+   "langsmith.metadata.ls_integration": "langchain_chat_model",
+   "langsmith.metadata.session_id": "lc-sess-langsmith",
+   "langsmith.metadata.thread_id": "lc-sess-langsmith",
+   "langsmith.metadata.langgraph_step": 1,
+   "langsmith.metadata.langgraph_node": "model",
+   "langsmith.metadata.langgraph_triggers": "[\"branch:to:model\"]",
+   "langsmith.metadata.langgraph_path": "[\"__pregel_pull\",\"model\"]",
+   "langsmith.metadata.langgraph_checkpoint_ns": "model:5bf6702b-6d66-ad03-a5f0-3ae1fc986f43",
+   "langsmith.metadata.checkpoint_ns": "model:5bf6702b-6d66-ad03-a5f0-3ae1fc986f43",
+   "langsmith.metadata.ls_provider": "m",
+   "langsmith.metadata.ls_model_type": "chat",
+   "langsmith.metadata.lc_versions": "{\"langchain-core\":\"1.9.4\",\"langchain\":\"1.6.0\"}",
+   "langsmith.metadata._type": "generic-fake-chat-model",
+   "langsmith.metadata.usage_metadata": "{\"input_tokens\":30,\"output_tokens\":10,\"total_tokens\":40}",
+   "langsmith.metadata.LANGSMITH_OTEL_ENABLED": "true",
+   "langsmith.metadata.LANGSMITH_TRACING": "true",
+   "langsmith.metadata.LANGSMITH_OTEL_ONLY": "true",
+   "langsmith.span.tags": "seq:step:1",
+   "gen_ai.serialized.name": "M",
+   "gen_ai.prompt": "{\"messages\":[[{\"lc\":1,\"type\":\"constructor\",\"id\":[\"langchain\",\"schema\",\"messages\",\"SystemMessage\"],\"kwargs\":{\"content\":\"You are a helpful assistant.\",\"type\":\"system\",\"id\":\"lc_08cb72ea-4d54-47aa-a861-542ec26e841f\"}},{\"lc\":1,\"type\":\"constructor\",\"id\":[\"langchain\",\"schema\",\"messages\",\"HumanMessage\"],\"kwargs\":{\"content\":\"What's on my plate?\",\"type\":\"human\",\"id\":\"da090314-068c-4035-9050-283ac0e34b7b\"}}]]}",
+   "gen_ai.usage.input_tokens": 30,
+   "gen_ai.usage.output_tokens": 10,
+   "gen_ai.usage.total_tokens": 40,
+   "gen_ai.completion": "{\"generations\":[[{\"text\":\"\",\"generation_info\":null,\"type\":\"ChatGeneration\",\"message\":{\"lc\":1,\"type\":\"constructor\",\"id\":[\"langchain\",\"schema\",\"messages\",\"AIMessage\"],\"kwargs\":{\"content\":\"\",\"type\":\"ai\",\"id\":\"lc_run--01a2737d-823e-7718-aa0e-41d7ca519da5-0\",\"tool_calls\":[{\"name\":\"list_reminders\",\"args\":{\"user\":\"ana\"},\"id\":\"call_1\",\"type\":\"tool_call\"},{\"name\":\"list_checkins\",\"args\":{\"user\":\"ana\"},\"id\":\"call_2\",\"type\":\"tool_call\"}],\"usage_metadata\":{\"input_tokens\":30,\"output_tokens\":10,\"total_tokens\":40},\"invalid_tool_calls\":[]}}}]],\"llm_output\":null,\"run\":null,\"type\":\"LLMResult\"}"
+  },
+  "error": false
+ },
+ "langsmith/tools": {
+  "name": "tools",
+  "attributes": {
+   "langsmith.span.kind": "chain",
+   "langsmith.trace.name": "tools",
+   "langsmith.trace.session_name": "default",
+   "gen_ai.operation.name": "chain",
+   "gen_ai.system": "langchain",
+   "langsmith.metadata.ls_integration": "langchain_create_agent",
+   "langsmith.metadata.session_id": "lc-sess-langsmith",
+   "langsmith.metadata.thread_id": "lc-sess-langsmith",
+   "langsmith.metadata.langgraph_step": 2,
+   "langsmith.metadata.langgraph_node": "tools",
+   "langsmith.metadata.langgraph_triggers": "[\"__pregel_push\"]",
+   "langsmith.metadata.langgraph_path": "[\"__pregel_push\",0,false]",
+   "langsmith.metadata.langgraph_checkpoint_ns": "tools:f3ae8fc2-0d97-8f50-17ff-b31e0ff57aa3",
+   "langsmith.metadata.LANGSMITH_OTEL_ENABLED": "true",
+   "langsmith.metadata.LANGSMITH_TRACING": "true",
+   "langsmith.metadata.LANGSMITH_OTEL_ONLY": "true",
+   "langsmith.span.tags": "graph:step:2",
+   "gen_ai.prompt": "{\"input\":[{\"name\":\"list_reminders\",\"args\":{\"user\":\"ana\"},\"id\":\"call_1\",\"type\":\"tool_call\"}]}",
+   "gen_ai.completion": "{\"messages\":[{\"content\":\"1. call mum; 2. pay rent\",\"additional_kwargs\":{},\"response_metadata\":{},\"type\":\"tool\",\"name\":\"list_reminders\",\"id\":\"lc_82e8572b-a815-4bbd-ac20-a8f596f4eaca\",\"tool_call_id\":\"call_1\",\"status\":\"success\"}]}"
+  },
+  "error": false
+ },
+ "langsmith/list_reminders": {
+  "name": "list_reminders",
+  "attributes": {
+   "langsmith.span.kind": "tool",
+   "langsmith.trace.name": "list_reminders",
+   "langsmith.trace.session_name": "default",
+   "gen_ai.operation.name": "execute_tool",
+   "gen_ai.system": "langchain",
+   "gen_ai.tool.name": "list_reminders",
+   "gen_ai.tool.call.id": "call_1",
+   "langsmith.metadata.ls_integration": "langchain_create_agent",
+   "langsmith.metadata.session_id": "lc-sess-langsmith",
+   "langsmith.metadata.thread_id": "lc-sess-langsmith",
+   "langsmith.metadata.langgraph_step": 2,
+   "langsmith.metadata.langgraph_node": "tools",
+   "langsmith.metadata.langgraph_triggers": "[\"__pregel_push\"]",
+   "langsmith.metadata.langgraph_path": "[\"__pregel_push\",0,false]",
+   "langsmith.metadata.langgraph_checkpoint_ns": "tools:f3ae8fc2-0d97-8f50-17ff-b31e0ff57aa3",
+   "langsmith.metadata.checkpoint_ns": "tools:f3ae8fc2-0d97-8f50-17ff-b31e0ff57aa3",
+   "langsmith.metadata.LANGSMITH_OTEL_ENABLED": "true",
+   "langsmith.metadata.LANGSMITH_TRACING": "true",
+   "langsmith.metadata.LANGSMITH_OTEL_ONLY": "true",
+   "langsmith.span.tags": "seq:step:1",
+   "gen_ai.prompt": "{\"user\":\"ana\"}",
+   "gen_ai.completion": "{\"output\":{\"content\":\"1. call mum; 2. pay rent\",\"additional_kwargs\":{},\"response_metadata\":{},\"type\":\"tool\",\"name\":\"list_reminders\",\"id\":\"lc_82e8572b-a815-4bbd-ac20-a8f596f4eaca\",\"tool_call_id\":\"call_1\",\"status\":\"success\"}}"
+  },
+  "error": false
+ },
+ "langsmith/list_checkins": {
+  "name": "list_checkins",
+  "attributes": {
+   "langsmith.span.kind": "tool",
+   "langsmith.trace.name": "list_checkins",
+   "langsmith.trace.session_name": "default",
+   "gen_ai.operation.name": "execute_tool",
+   "gen_ai.system": "langchain",
+   "gen_ai.tool.name": "list_checkins",
+   "gen_ai.tool.call.id": "call_2",
+   "langsmith.metadata.ls_integration": "langchain_create_agent",
+   "langsmith.metadata.session_id": "lc-sess-langsmith",
+   "langsmith.metadata.thread_id": "lc-sess-langsmith",
+   "langsmith.metadata.langgraph_step": 2,
+   "langsmith.metadata.langgraph_node": "tools",
+   "langsmith.metadata.langgraph_triggers": "[\"__pregel_push\"]",
+   "langsmith.metadata.langgraph_path": "[\"__pregel_push\",1,false]",
+   "langsmith.metadata.langgraph_checkpoint_ns": "tools:44204312-b6d4-b278-98d3-c2eebdd2580c",
+   "langsmith.metadata.checkpoint_ns": "tools:44204312-b6d4-b278-98d3-c2eebdd2580c",
+   "langsmith.metadata.LANGSMITH_OTEL_ENABLED": "true",
+   "langsmith.metadata.LANGSMITH_TRACING": "true",
+   "langsmith.metadata.LANGSMITH_OTEL_ONLY": "true",
+   "langsmith.span.tags": "seq:step:1",
+   "gen_ai.prompt": "{\"user\":\"ana\"}",
+   "gen_ai.completion": "{\"output\":{\"content\":\"checkins backend down\",\"additional_kwargs\":{},\"response_metadata\":{},\"type\":\"tool\",\"name\":\"list_checkins\",\"id\":\"lc_13266d20-0044-4530-bac5-f875b8909fae\",\"tool_call_id\":\"call_2\",\"status\":\"error\"}}"
+  },
+  "error": false
+ },
+ "langsmith/M#2": {
+  "name": "M",
+  "attributes": {
+   "langsmith.span.kind": "llm",
+   "langsmith.trace.name": "M",
+   "langsmith.trace.session_name": "default",
+   "gen_ai.operation.name": "chat",
+   "gen_ai.system": "langchain",
+   "langsmith.metadata.ls_integration": "langchain_chat_model",
+   "langsmith.metadata.session_id": "lc-sess-langsmith",
+   "langsmith.metadata.thread_id": "lc-sess-langsmith",
+   "langsmith.metadata.langgraph_step": 3,
+   "langsmith.metadata.langgraph_node": "model",
+   "langsmith.metadata.langgraph_triggers": "[\"branch:to:model\"]",
+   "langsmith.metadata.langgraph_path": "[\"__pregel_pull\",\"model\"]",
+   "langsmith.metadata.langgraph_checkpoint_ns": "model:6beb0f98-6702-7fbe-d0f4-c0e0130db848",
+   "langsmith.metadata.checkpoint_ns": "model:6beb0f98-6702-7fbe-d0f4-c0e0130db848",
+   "langsmith.metadata.ls_provider": "m",
+   "langsmith.metadata.ls_model_type": "chat",
+   "langsmith.metadata.lc_versions": "{\"langchain-core\":\"1.9.4\",\"langchain\":\"1.6.0\"}",
+   "langsmith.metadata._type": "generic-fake-chat-model",
+   "langsmith.metadata.usage_metadata": "{\"input_tokens\":60,\"output_tokens\":12,\"total_tokens\":72}",
+   "langsmith.metadata.LANGSMITH_OTEL_ENABLED": "true",
+   "langsmith.metadata.LANGSMITH_TRACING": "true",
+   "langsmith.metadata.LANGSMITH_OTEL_ONLY": "true",
+   "langsmith.span.tags": "seq:step:1",
+   "gen_ai.serialized.name": "M",
+   "gen_ai.prompt": "{\"messages\":[[{\"lc\":1,\"type\":\"constructor\",\"id\":[\"langchain\",\"schema\",\"messages\",\"SystemMessage\"],\"kwargs\":{\"content\":\"You are a helpful assistant.\",\"type\":\"system\",\"id\":\"lc_08cb72ea-4d54-47aa-a861-542ec26e841f\"}},{\"lc\":1,\"type\":\"constructor\",\"id\":[\"langchain\",\"schema\",\"messages\",\"HumanMessage\"],\"kwargs\":{\"content\":\"What's on my plate?\",\"type\":\"human\",\"id\":\"da090314-068c-4035-9050-283ac0e34b7b\"}},{\"lc\":1,\"type\":\"constructor\",\"id\":[\"langchain\",\"schema\",\"messages\",\"AIMessage\"],\"kwargs\":{\"content\":\"\",\"type\":\"ai\",\"id\":\"lc_run--01a2737d-823e-7718-aa0e-41d7ca519da5-0\",\"tool_calls\":[{\"name\":\"list_reminders\",\"args\":{\"user\":\"ana\"},\"id\":\"call_1\",\"type\":\"tool_call\"},{\"name\":\"list_checkins\",\"args\":{\"user\":\"ana\"},\"id\":\"call_2\",\"type\":\"tool_call\"}],\"usage_metadata\":{\"input_tokens\":30,\"output_tokens\":10,\"total_tokens\":40},\"invalid_tool_calls\":[]}},{\"lc\":1,\"type\":\"constructor\",\"id\":[\"langchain\",\"schema\",\"messages\",\"ToolMessage\"],\"kwargs\":{\"content\":\"1. call mum; 2. pay rent\",\"type\":\"tool\",\"name\":\"list_reminders\",\"id\":\"lc_82e8572b-a815-4bbd-ac20-a8f596f4eaca\",\"tool_call_id\":\"call_1\",\"status\":\"success\"}},{\"lc\":1,\"type\":\"constructor\",\"id\":[\"langchain\",\"schema\",\"messages\",\"ToolMessage\"],\"kwargs\":{\"content\":\"checkins backend down\",\"type\":\"tool\",\"name\":\"list_checkins\",\"id\":\"lc_13266d20-0044-4530-bac5-f875b8909fae\",\"tool_call_id\":\"call_2\",\"status\":\"error\"}}]]}",
+   "gen_ai.usage.input_tokens": 60,
+   "gen_ai.usage.output_tokens": 12,
+   "gen_ai.usage.total_tokens": 72,
+   "gen_ai.completion": "{\"generations\":[[{\"text\":\"You have 2 reminders; check-ins are unavailable.\",\"generation_info\":null,\"type\":\"ChatGeneration\",\"message\":{\"lc\":1,\"type\":\"constructor\",\"id\":[\"langchain\",\"schema\",\"messages\",\"AIMessage\"],\"kwargs\":{\"content\":\"You have 2 reminders; check-ins are unavailable.\",\"type\":\"ai\",\"id\":\"lc_run--01a2737d-8244-770f-8437-023d623065b1-0\",\"usage_metadata\":{\"input_tokens\":60,\"output_tokens\":12,\"total_tokens\":72},\"tool_calls\":[],\"invalid_tool_calls\":[]}}}]],\"llm_output\":null,\"run\":null,\"type\":\"LLMResult\"}"
+  },
+  "error": false
+ }
+}

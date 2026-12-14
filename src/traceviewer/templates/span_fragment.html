@@ -1,0 +1,87 @@
+{% from "_json.html" import tree, resultview %}
+{% set k = span.semantic_kind or "span" %}
+<header class="ph"><svg class="k k-{{ k }}{{ ' err' if span.error }}" viewBox="0 0 16 16" aria-hidden="true"><path d="M8 1.5l6.5 6.5L8 14.5 1.5 8z"/></svg>
+  {% if tool %}<h1 class="toolh">{{ tool.name }}</h1><span class="pill tool">tool</span>{% else %}<h1><b>{{ 'Agent run:' if is_agent else 'Span:' }}</b> {{ span.name or "(unnamed)" }}</h1>{% endif %}
+  {% if not standalone %}<span class="grow"></span>
+  <button class="iconbtn" data-copy="{{ span_url }}" aria-label="Copy link to span" title="Copy link"><svg class="ic" viewBox="0 0 16 16"><path d="M6.5 9.5l3-3M7 4.5l1-1a2.5 2.5 0 013.5 3.5l-1 1M9 11.5l-1 1A2.5 2.5 0 014.5 9l1-1"/></svg></button>
+  <button class="iconbtn" data-act="close" aria-label="Close" title="Close"><svg class="ic" viewBox="0 0 16 16"><path d="M4 4l8 8M12 4l-8 8"/></svg></button>{% endif %}</header>
+{% if span.error %}<div class="banner">exception</div>{% endif %}
+{% set sid = span.span_id|hexid %}{% set tid = span.trace_id|hexid %}
+{% if is_agent %}{% set m = metrics %}<p class="runline"><span class="mono">{{ span.model or (m.models[0].model if m.models else "model unknown") }}</span>
+  <span>&#8599;{{ m.input if m.input is not none else "-" }} &#8601;{{ m.output if m.output is not none else "-" }}</span>
+  {% if m.cost is not none %}<span>${{ '%.4f'|format(m.cost) }}</span>{% endif %}<span>{{ dur_ns|dur }}</span></p>{% endif %}
+{% if tool %}<div class="toolp">
+<h2>Arguments</h2>{% if tool.args is none %}<p class="empty">No arguments recorded.</p>{% else %}{{ tree(tool.args, false, 1) }}{% endif %}
+<h2>Result</h2>{% if tool.result is none %}<p class="empty">No result recorded.</p>{% else %}{{ resultview(tool.result) }}{% endif %}
+{% if exc %}<h2 class="err">Error</h2><p class="exctitle"><b>{{ exc.type }}</b>{% if exc.message %}: {{ exc.message }}{% endif %}</p>{% if exc.stacktrace %}<pre>{{ exc.stacktrace }}</pre>{% endif %}{% endif %}
+<dl class="facts"><div><dt>Duration</dt><dd class="mono">{{ dur_ns|dur }}</dd></div><div><dt>Started</dt><dd class="mono">{{ span.start_ns|took }}</dd></div>
+<div><dt>Service</dt><dd class="mono">{{ span.service_name or "-" }}</dd></div>
+{% if tool.call_id %}<div><dt>Call id</dt><dd class="mono">{{ tool.call_id }}</dd></div>{% endif %}
+<div><dt>Span</dt><dd class="mono" title="{{ span.span_id|hexid }}">{{ span.span_id|short }} <button class="cp" data-copy="{{ span.span_id|hexid }}" aria-label="Copy span id">&#10064;</button></dd></div></dl>
+<details class="sec"><summary>Attributes</summary>{% if attrs %}{{ tree(attrs, false, 1) }}{% else %}<p class="empty">No attributes.</p>{% endif %}</details></div>{% else %}
+{% if not is_agent %}<div class="pills-row">
+  <span class="pill"><i>message</i> {{ message }}</span>
+  <span class="pill"><i>span_name</i> {{ span.name or "-" }}</span>
+  <span class="pill"><i>level</i> {{ 'Error' if span.error else 'Info' }}</span>
+  <span class="pill"><i>service_name</i> {{ span.service_name or "-" }}</span>
+  <span class="pill"><i>otel_scope_name</i> {{ span.scope_name or "-" }}</span>
+  <span class="pill"><i>kind</i> span</span>
+  <span class="pill" title="{{ tid }}"><i>trace_id</i> {{ span.trace_id|short }} <button class="cp" data-copy="{{ tid }}" aria-label="Copy trace id">&#10064;</button></span>
+  <span class="pill" title="{{ sid }}"><i>span_id</i> {{ span.span_id|short }} <button class="cp" data-copy="{{ sid }}" aria-label="Copy span id">&#10064;</button></span></div>
+<p class="took">Span took {{ dur_ns|dur }} at {{ span.start_ns|took }}</p>{% endif %}
+{% if stats %}<details class="svc-card"><summary>Service <b>{{ span.service_name or "-" }}</b></summary>
+  <div class="stats"><div><dt>Requests</dt><dd>{{ stats.requests }}</dd></div><div><dt>Error rate</dt><dd>{{ '%.1f'|format(stats.error_rate * 100) }}%</dd></div>
+    <div><dt>Latency p50</dt><dd>{{ stats.p50_ns|dur }}</dd></div><div><dt>Latency p95</dt><dd>{{ stats.p95_ns|dur }}</dd></div></div>
+  <table class="ops"><thead><tr><th>Operations</th><th>Count</th><th>Error %</th><th>p95</th><th></th><th></th></tr></thead><tbody>
+  {% for o in stats.ops[:8] %}<tr><td class="mono">{{ o.name }}</td><td>{{ o.count }}</td><td>{{ o.error_pct }}%</td><td>{{ o.p95_ns|dur }}</td>
+    <td><a class="oplink" href="/traces/{{ o.example_trace }}/spans/{{ o.example }}" data-fragment="/traces/{{ o.example_trace }}/spans/{{ o.example }}/fragment" data-sel="{{ o.example }}">Example</a></td>
+    <td>{% if o.latest_error %}<a class="oplink err" href="/traces/{{ o.latest_error_trace }}/spans/{{ o.latest_error }}" data-fragment="/traces/{{ o.latest_error_trace }}/spans/{{ o.latest_error }}/fragment" data-sel="{{ o.latest_error }}">Latest error</a>{% endif %}</td></tr>{% endfor %}
+  </tbody></table>{% if stats.ops|length > 8 %}<p class="muted more">{{ stats.ops|length - 8 }} more operations</p>{% endif %}</details>{% endif %}
+<div class="tabs" role="tablist">{% if is_agent %}<button role="tab" data-tab="run" aria-selected="true">Agent Run</button>{% endif %}<button role="tab" data-tab="details" aria-selected="{{ 'false' if is_agent else 'true' }}">Details</button>{% if is_agent %}<button role="tab" data-tab="metrics" aria-selected="false">Metrics</button>{% else %}<button role="tab" data-tab="exc" aria-selected="false">Exception Traceback</button>{% endif %}<button role="tab" data-tab="raw" aria-selected="false">Raw Data</button></div>
+
+{% if is_agent %}<div class="tabp chat" data-pane="run">
+{% for c in cards %}{% if c.kind == "system" %}<details class="sys"><summary>System prompt</summary><pre>{{ c.text }}</pre></details>
+{% elif c.kind == "user" %}<div class="msg user"><div class="bubble">{{ c.text|trim }}</div></div>
+{% elif c.kind == "thinking" %}<details class="think"><summary>Thinking</summary><div class="bubble">{{ c.text or "(empty)" }}</div></details>
+{% elif c.kind == "tool" %}<details class="tcard{{ ' err' if c.err }}"{{ ' open' if c.err }}><summary><svg class="ic" viewBox="0 0 16 16" aria-hidden="true"><path d="M10.5 2.5a3 3 0 00-2.8 4L2.5 11.7a1.4 1.4 0 002 2L9.7 8.5a3 3 0 004-2.8l-1.9 1.9-1.6-.4-.4-1.6z"/></svg><b>{{ c.name }}</b>
+  {% if c.args is not none %}<span class="argp">{{ c.args|tojson|truncate(80, true) }}</span>{% endif %}{% if c.err %}<span class="pill exc">error</span>{% endif %}</summary>
+  <div class="tb"><div class="lbl">Arguments</div>{{ tree(c.args, false, 1) }}{% if c.has_result %}<div class="lbl">Result</div>{{ resultview(c.result) }}{% endif %}</div></details>
+{% else %}<div class="msg asst"><div class="bubble">{{ c.text|trim }}</div></div>{% endif %}
+{% else %}<p class="empty">No conversation recorded for this run.</p>{% endfor %}</div>{% endif %}
+
+<div class="tabp" data-pane="details"{{ " hidden" if is_agent }}>
+{% if not is_agent and (content.messages or content.tool_calls) %}
+<div class="seg" role="group"><button data-view="pretty" aria-pressed="true">&#10024; Pretty</button><button data-view="json" aria-pressed="false">{&#8239;} JSON</button></div>
+<div class="view" data-viewpane="pretty">
+{% for m in content.messages %}<div class="card {{ m.role }}"><div class="ch"><span>{{ m.role }} <i>{{ '&#8601;'|safe if m.role in ('assistant', 'tool') else '&#8599;'|safe }}</i></span><button class="cp" data-copy="{{ m.content if m.content is string else m.content|tojson }}" aria-label="Copy message">&#10064;</button></div>
+  <div class="bubble">{{ m.content if m.content is string else m.content|tojson }}</div></div>{% endfor %}
+{% for c in content.tool_calls %}<div class="card assistant"><div class="ch"><span>assistant <i>&#8601;</i></span></div>
+  <div class="bubble plain"><div class="lbl">Tool calls</div><details class="tool" open><summary>{{ c.name }}</summary>
+  <div class="lbl">arguments</div>{{ tree(c.args) }}<div class="lbl">result</div>{{ tree(c.result) }}</details></div></div>{% endfor %}
+</div>
+<div class="view" data-viewpane="json" hidden>{{ tree(content) }}</div>
+{% endif %}
+{% if content.raw %}<h2>Content</h2><pre>{{ content.raw }}</pre>{% endif %}
+{% if span.model or span.tokens_in is not none or span.tokens_out is not none or span.cost is not none %}<dl class="facts">
+{% if span.model %}<div><dt>Model</dt><dd class="mono">{{ span.model }}</dd></div>{% endif %}
+{% if span.tokens_in is not none or span.tokens_out is not none %}<div><dt>Tokens in / out</dt><dd class="mono">{{ span.tokens_in if span.tokens_in is not none else "-" }} / {{ span.tokens_out if span.tokens_out is not none else "-" }}</dd></div>{% endif %}
+{% if span.cost is not none %}<div><dt>Cost</dt><dd class="mono">${{ '%.4f'|format(span.cost) }}</dd></div>{% endif %}</dl>{% endif %}
+{% set shown = args_full if is_agent else args %}{% if shown %}<h2>Arguments</h2><div class="seg" role="group"><button data-view="py" aria-pressed="true">Python</button><button data-view="js" aria-pressed="false">JSON</button></div>
+<div class="view" data-viewpane="py">{{ tree(shown, true, 1) }}</div><div class="view" data-viewpane="js" hidden>{{ tree(shown, false, 1) }}</div>{% endif %}
+<details class="sec" open><summary>Attributes</summary>{% set at = full_attrs if is_agent else attrs %}{% if at %}{{ tree(at, false, 1) }}{% else %}<p class="empty">No attributes.</p>{% endif %}</details>
+</div>
+
+<div class="tabp" data-pane="exc" hidden>
+{% if exc %}<p class="exctitle"><b>{{ exc.type }}</b>{% if exc.message %}: {{ exc.message }}{% endif %}</p>{% if exc.stacktrace %}<pre>{{ exc.stacktrace }}</pre>{% endif %}
+{% else %}<p class="empty">No exception recorded.</p>{% endif %}</div>
+
+{% if is_agent %}<div class="tabp" data-pane="metrics" hidden>
+{% set m = metrics %}<dl class="facts big">
+<div><dt>Input tokens</dt><dd>{{ m.input if m.input is not none else "-" }}</dd></div><div><dt>Output tokens</dt><dd>{{ m.output if m.output is not none else "-" }}</dd></div>
+{% if m.cache_read is not none %}<div><dt>Cache read</dt><dd>{{ m.cache_read }}</dd></div>{% endif %}{% if m.cache_write is not none %}<div><dt>Cache write</dt><dd>{{ m.cache_write }}</dd></div>{% endif %}
+{% if m.thinking is not none %}<div><dt>Thinking tokens</dt><dd>{{ m.thinking }}</dd></div>{% endif %}<div><dt>Cost</dt><dd>{{ ('$%.6f'|format(m.cost)) if m.cost is not none else "-" }}</dd></div></dl>
+{% if m.models %}<h2>By model</h2><table class="ops"><thead><tr><th>Model</th><th>Calls</th><th>Input</th><th>Output</th><th>Cost</th></tr></thead><tbody>
+{% for r in m.models %}<tr><td class="mono">{{ r.model }}</td><td>{{ r.calls }}</td><td>{{ r.input }}</td><td>{{ r.output }}</td><td>{{ ('$%.6f'|format(r.cost)) if r.cost is not none else "-" }}</td></tr>{% endfor %}</tbody></table>{% endif %}</div>{% endif %}
+
+<div class="tabp" data-pane="raw" hidden><input type="search" class="rawq" placeholder="Search keys and values..." aria-label="Search raw data" autocomplete="off">{{ tree(raw) }}</div>
+{% endif %}

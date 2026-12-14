@@ -1,0 +1,30 @@
+{% extends "base.html" %}{% block title %}{{ title }}{% endblock %}
+{% block bodyclass %}fixed live{% if embed %} embed{% endif %}{% endblock %}
+{% block header %}{% if not embed %}{{ super() }}{% endif %}{% endblock %}
+{% block main %}
+<div class="toolbar">
+  <kbd class="slash" title="Press / to search">/</kbd>
+  <label class="search"><input type="search" id="q" placeholder="Search your spans..." aria-label="Search spans" autocomplete="off">
+    <svg class="ic" viewBox="0 0 16 16" aria-hidden="true"><circle cx="7" cy="7" r="4.5"/><path d="M10.5 10.5L14 14"/></svg></label>
+  <span class="grow"></span>
+  <select id="range" aria-label="Time range" data-default="{{ range }}">
+    <option value="300">Last 5 minutes</option><option value="3600">Last hour</option>
+    <option value="86400">Last 24 hours</option><option value="0">All time</option></select>
+  <details class="filter" id="filter"><summary>Filter</summary><div class="menu">
+    <label>Service <select id="f-svc"><option value="">All services</option>
+      {% for s in services %}<option>{{ s }}</option>{% endfor %}</select></label>
+    <label class="chk"><input type="checkbox" id="f-err"> Errors only</label>
+    <label class="chk"><input type="checkbox" id="f-all"> Show all spans (incl. HTTP/MCP)</label></div></details>
+</div>
+<div class="hist" id="hist"><svg id="hist-svg" viewBox="0 0 1000 56" preserveAspectRatio="none" role="img" aria-label="Spans over time"></svg>
+  <div class="hist-y"><span id="hist-max">0</span><span>0</span></div><div class="hist-x" id="hist-x"></div></div>
+<div class="status"><span id="status">Showing all records</span><span class="grow"></span>
+  <button type="button" class="linkbtn" id="collapse">Collapse</button>
+  <button type="button" class="linkbtn" id="live" aria-pressed="true"><span id="live-t">Disconnect</span><i class="livedot"></i></button></div>
+<div class="frame" id="frame">
+<main class="center"><div id="views">
+{% if groups %}{% include "_tree.html" %}{% else %}<div id="tree" class="tree" data-poll><p class="empty" id="empty">No trace yet - send a message.</p></div>{% endif %}
+</div></main>
+{% include "_panel.html" %}
+</div>
+{% endblock %}

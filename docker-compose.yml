@@ -1,0 +1,28 @@
+services:
+  traceviewer:
+    image: ghcr.io/ladkrish233/openlog:latest
+    build: .
+    ports:
+      - "127.0.0.1:8080:8080"
+      - "127.0.0.1:4318:4318"
+    environment:
+      OTLP_LISTEN_ADDR: "0.0.0.0:4318"
+      UI_LISTEN_ADDR: "0.0.0.0:8080"
+      DB_PATH: "/data/traces.db"
+      RETENTION_DAYS: ""
+      MAX_BYTES: ""
+    volumes:
+      - traceviewer-data:/data
+    healthcheck:
+      test:
+        - "CMD"
+        - "python"
+        - "-c"
+        - "import sys, urllib.request; sys.exit(0 if urllib.request.urlopen('http://127.0.0.1:8080/healthz', timeout=3).status == 200 else 1)"
+      interval: 30s
+      timeout: 5s
+      retries: 3
+    restart: unless-stopped
+
+volumes:
+  traceviewer-data:
