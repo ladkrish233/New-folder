@@ -82,7 +82,7 @@ def test_server_mode_end_to_end(env):
         assert post_otlp(ingest, write_a, t) == 200
         base = f"http://127.0.0.1:{ui}"
         for _ in range(50):  # the writer thread is async
-            if httpx.get(f"{base}/api/traces", params={"token": read_a}).json().get("total") == 1:
+            if httpx.get(f"{base}/api/traces", params={"token": read_a, "count": 1}).json().get("total") == 1:
                 break
             time.sleep(0.1)
 
@@ -96,14 +96,14 @@ def test_server_mode_end_to_end(env):
             assert c.post("/login", data={"email": "boss@e2e.test", "password": "wrong-password", "csrf": csrf}).status_code == 401
             r = c.post("/login", data={"email": "boss@e2e.test", "password": PW, "csrf": csrf})
             assert r.status_code == 200 and "alpha" in str(r.url)  # redirected to the first project
-            assert c.get("/o/e2e-org/p/alpha/api/traces").json()["total"] == 1
-            assert c.get("/o/e2e-org/p/beta/api/traces").json()["total"] == 0  # same org, other project: empty
+            assert c.get("/o/e2e-org/p/alpha/api/traces?count=1").json()["total"] == 1
+            assert c.get("/o/e2e-org/p/beta/api/traces?count=1").json()["total"] == 0  # same org, other project: empty
             assert "e2e-span" in c.get(f"/o/e2e-org/p/alpha/traces/{t}?all=1").text
             assert c.get(f"/o/e2e-org/p/beta/traces/{t}").status_code == 404
             assert c.get("/o/other/p/alpha/api/traces").status_code == 404
         # the read token embeds without a cookie
-        assert httpx.get(f"{base}/api/traces/{t}", params={"token": read_a}).status_code == 200
-        assert httpx.get(f"{base}/o/e2e-org/p/beta/api/traces", params={"token": read_a}).status_code == 404
+        assert httpx.get(f"{base}/api/traces/{t}", params={"token": read_a, "count": 1}).status_code == 200
+        assert httpx.get(f"{base}/o/e2e-org/p/beta/api/traces", params={"token": read_a, "count": 1}).status_code == 404
     finally:
         server.terminate()
         try:

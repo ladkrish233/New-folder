@@ -53,9 +53,10 @@ def _fields(obj) -> dict:
 
 class TracePage(BaseModel):
     items: list[TraceSummaryOut]
-    total: int
+    total: int | None  # only with ?count=1: counting is a scan, so it is opt-in
     limit: int
     offset: int
+    next_cursor: str | None = None  # pass as ?cursor= for the next page (keyset, no OFFSET)
 
 
 class SpanNode(BaseModel):
@@ -118,6 +119,18 @@ def build_tree(spans: list[Span]) -> list[SpanNode]:
     return roots
 
 
+def _cursor(t: TraceSummary) -> str:
+    return f"{t.start_ns}.{t.trace_id.hex()}"
+
+
+def _parse_cursor(c: str) -> tuple[int, bytes]:
+    try:
+        ns, tid = c.split(".")
+        return int(ns), bytes.fromhex(tid)
+    except ValueError:
+        raise HTTPException(422, "invalid cursor") from None
+
+
 @router.get("/traces", response_model=TracePage)
 def list_traces(
     store: Store = Depends(get_store),
@@ -129,12 +142,18 @@ def list_traces(
     q: str | None = None,
     limit: int = Query(50, ge=1, le=500),
     offset: int = Query(0, ge=0),
+    cursor: str | None = None,
+    count: bool = False,
 ) -> TracePage:
-    all_ = store.list_traces(scope.project_id, TraceFilter(start_ns, end_ns, service, error_only, q))
-    # shortcut: slices in Python, not SQL; push LIMIT/OFFSET into the store if volume grows.
-    page = all_[offset : offset + limit]
-    return TracePage(items=[TraceSummaryOut.of(t) for t in page],
-                     total=len(all_), limit=limit, offset=offset)
+    f = TraceFilter(start_ns, end_ns, service, error_only, q)
+    after = _parse_cursor(cursor) if cursor else None
+    # one extra row tells us whether another page exists, without counting
+    rows = store.list_traces(scope.project_id, f, limit + 1 + (0 if after else offset), after)
+    page = rows if after else rows[offset:]
+    more = len(page) > limit
+    page = page[:limit]
+    return TracePage(items=[TraceSummaryOut.of(t) for t in page], total=store.count_traces(scope.project_id, f) if count else None,
+                     limit=limit, offset=offset, next_cursor=_cursor(page[-1]) if more and page else None)
 
 
 @router.get("/traces/{trace_id}", response_model=TraceDetail)

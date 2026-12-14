@@ -59,7 +59,7 @@ def test_migrates_a_0_2_1_database_in_place_keeping_spans(tmp_path):
         org = st.conn.execute("SELECT slug FROM organizations WHERE id = 1").fetchone()[0]
         proj = st.conn.execute("SELECT slug, org_id FROM projects WHERE id = 1").fetchone()
         assert org == "local" and tuple(proj) == ("default", 1)
-        assert st.conn.execute("PRAGMA user_version").fetchone()[0] == 1
+        assert st.conn.execute("PRAGMA user_version").fetchone()[0] == 2
         assert st.get_trace(2, t) == []  # other projects see nothing of the old data
     with Store(db) as again:  # reopening is a no-op
         assert again.list_traces(1)[0].span_count == 1
@@ -225,7 +225,7 @@ def test_read_token_reads_only_its_project_and_embed_works_without_cookie(world)
     sess = f"sess-{world.pa}"
     assert anon.get(f"/sessions/{sess}/embed?token={ra}").status_code == 200
     assert anon.get(f"/o/acme/p/alpha/sessions/{sess}/embed?token={ra}").status_code == 200
-    assert anon.get(f"/api/traces?token={ra}").json()["total"] == 1
+    assert anon.get(f"/api/traces?count=1&token={ra}").json()["total"] == 1
     assert anon.get("/api/traces", headers={"authorization": f"Bearer {ra}"}).status_code == 200
     # the token pins the project: naming the other one is 404, never the other data
     assert anon.get(f"/o/bravo/p/beta/api/traces?token={ra}").status_code == 404
@@ -523,9 +523,9 @@ def test_local_mode_header_auto_creates_project_and_no_header_means_default(loca
     assert local.ingest(None, otlp(trace=1), headers={"X-OpenLogfire-Project": "My Agent"}).status_code == 200
     assert local.ingest(None, otlp(trace=2)).status_code == 200
     c = local.client()
-    assert c.get("/o/local/p/my-agent/api/traces").json()["total"] == 1
-    assert c.get("/o/local/p/default/api/traces").json()["total"] == 1
-    assert tid(1) not in c.get("/o/local/p/default/api/traces").text
+    assert c.get("/o/local/p/my-agent/api/traces?count=1").json()["total"] == 1
+    assert c.get("/o/local/p/default/api/traces?count=1").json()["total"] == 1
+    assert tid(1) not in c.get("/o/local/p/default/api/traces?count=1").text
 
 
 def test_local_mode_legacy_urls_redirect_to_the_default_project(local):
@@ -536,7 +536,7 @@ def test_local_mode_legacy_urls_redirect_to_the_default_project(local):
     r = c.get(f"/traces/{tid(3)}?all=1")
     assert r.headers["location"] == f"/o/local/p/default/traces/{tid(3)}?all=1"
     assert local.client().get("/", follow_redirects=True).status_code == 200
-    assert c.get("/api/traces").json()["total"] == 1  # API keeps working at the old path
+    assert c.get("/api/traces?count=1").json()["total"] == 1  # API keeps working at the old path
 
 
 def test_local_mode_needs_no_login_and_has_switcher_and_settings(local):

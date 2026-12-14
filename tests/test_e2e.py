@@ -172,4 +172,4 @@ def test_cli_cleanup_applies_retention_to_same_db(env, monkeypatch):
     monkeypatch.setenv("RETENTION_DAYS", "0")
     assert main(["cleanup"]) == 0
     assert env.get(f"/api/traces/{T1.hex()}").status_code == 404
-    assert env.get("/api/traces").json()["total"] == 0
+    assert env.get("/api/traces?count=1").json()["total"] == 0

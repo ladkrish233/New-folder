@@ -17,7 +17,7 @@ from .models import SessionSummary, Span, TraceFilter, TraceSummary
 
 logger = logging.getLogger(__name__)
 
-SCHEMA_VERSION = 1  # PRAGMA user_version; bump + add a step in migrate() to change the schema
+SCHEMA_VERSION = 2  # PRAGMA user_version; bump + add a step in migrate() to change the schema
 DEFAULT_ORG_ID = DEFAULT_PROJECT_ID = 1  # the implicit organization `local` / project `default`
 
 _TENANCY = """
@@ -123,67 +123,40 @@ CREATE INDEX IF NOT EXISTS idx_spans_start ON spans (project_id, start_ns);
 CREATE INDEX IF NOT EXISTS idx_spans_service ON spans (project_id, service_name, start_ns);
 CREATE INDEX IF NOT EXISTS idx_spans_received ON spans (received_at);
 
-CREATE VIEW trace_summary AS
-WITH trace_agg AS (
-    SELECT
-        project_id,
-        trace_id,
-        MIN(start_ns) AS start_ns,
-        MAX(end_ns) AS end_ns,
-        COUNT(*) AS span_count,
-        COALESCE(SUM(CASE WHEN error THEN 1 ELSE 0 END), 0) AS error_count,
-        SUM(tokens_in) AS tokens_in,
-        SUM(tokens_out) AS tokens_out,
-        SUM(cost) AS cost
-    FROM spans
-    GROUP BY project_id, trace_id
-),
-roots AS (
-    SELECT
-        s.project_id,
-        s.trace_id,
-        s.name,
-        s.service_name,
-        s.session_id,
-        s.semantic_kind,
-        ROW_NUMBER() OVER (
-            PARTITION BY s.project_id, s.trace_id ORDER BY s.start_ns, s.span_id
-        ) AS rn
-    FROM spans s
-    WHERE NOT EXISTS (
-        SELECT 1 FROM spans p
-        WHERE p.project_id = s.project_id AND p.trace_id = s.trace_id
-          AND p.span_id = s.parent_span_id
-    )
-)
-SELECT
-    a.project_id,
-    a.trace_id,
-    r.name AS root_name,
-    r.service_name AS service_name,
-    r.session_id AS session_id,
-    r.semantic_kind AS root_semantic_kind,
-    a.start_ns,
-    a.end_ns,
-    a.end_ns - a.start_ns AS duration_ns,
-    a.span_count,
-    a.error_count,
-    a.tokens_in,
-    a.tokens_out,
-    a.cost
-FROM trace_agg a
-LEFT JOIN roots r ON r.project_id = a.project_id AND r.trace_id = a.trace_id AND r.rn = 1;
+CREATE TABLE IF NOT EXISTS trace_summary (
+    project_id INTEGER NOT NULL,
+    trace_id BLOB NOT NULL,
+    root_name TEXT,
+    service_name TEXT,
+    session_id TEXT,
+    root_semantic_kind TEXT,
+    start_ns INTEGER,
+    end_ns INTEGER,
+    duration_ns INTEGER,
+    span_count INTEGER NOT NULL,
+    error_count INTEGER NOT NULL,
+    tokens_in INTEGER,
+    tokens_out INTEGER,
+    cost REAL,
+    is_agent INTEGER NOT NULL DEFAULT 0,
+    PRIMARY KEY (project_id, trace_id)
+) WITHOUT ROWID;
+CREATE INDEX IF NOT EXISTS idx_ts_start ON trace_summary (project_id, start_ns DESC, trace_id);
+CREATE INDEX IF NOT EXISTS idx_ts_service ON trace_summary (project_id, service_name, start_ns DESC, trace_id);
+CREATE INDEX IF NOT EXISTS idx_ts_errors ON trace_summary (project_id, start_ns DESC, trace_id) WHERE error_count > 0;
+CREATE INDEX IF NOT EXISTS idx_ts_agent ON trace_summary (project_id, start_ns DESC, trace_id) WHERE is_agent = 1;
+CREATE INDEX IF NOT EXISTS idx_ts_session ON trace_summary (project_id, session_id) WHERE session_id IS NOT NULL;
 
 CREATE VIEW session_summary AS
 SELECT
     project_id,
     session_id,
-    COUNT(DISTINCT trace_id) AS trace_count,
-    COUNT(*) AS span_count,
+    COUNT(*) AS trace_count,
+    SUM(span_count) AS span_count,
     MIN(start_ns) AS start_ns,
     MAX(end_ns) AS end_ns,
-    COALESCE(SUM(CASE WHEN error THEN 1 ELSE 0 END), 0) AS error_count
-FROM spans
+    SUM(error_count) AS error_count
+FROM trace_summary
 WHERE session_id IS NOT NULL
 GROUP BY project_id, session_id;
 """
@@ -250,6 +223,7 @@ def migrate(conn: sqlite3.Connection) -> None:
                          (DEFAULT_PROJECT_ID,))
             conn.execute("DROP TABLE span_content_old")
         _run(conn, _INDEXES_VIEWS)
+        conn.execute(_BACKFILL_SUMMARY)  # empty table on every path that reaches here; spans never finalize
         conn.execute(f"PRAGMA user_version = {SCHEMA_VERSION}")
     except Exception:
         conn.execute("ROLLBACK")
@@ -307,6 +281,39 @@ def _agent_sql(alias: str) -> str:
     """SQL twin of agentrun.is_agent_span (a test keeps them in step)."""
     ops, kinds = ",".join(f"'{o}'" for o in AGENT_OPS), ",".join(f"'{k}'" for k in AGENT_KINDS)
     return f"({alias}.operation_name IN ({ops}) OR {alias}.semantic_kind IN ({kinds}))"
+
+
+_AGG = (
+    "MIN(start_ns) AS start_ns, MAX(end_ns) AS end_ns, COUNT(*) AS span_count, "
+    "COALESCE(SUM(CASE WHEN error THEN 1 ELSE 0 END), 0) AS error_count, SUM(tokens_in) AS tokens_in, "
+    f"SUM(tokens_out) AS tokens_out, SUM(cost) AS cost, MAX(CASE WHEN {_agent_sql('spans')} THEN 1 ELSE 0 END) AS is_agent"
+)
+_SUMMARY_COLS = (
+    "project_id, trace_id, root_name, service_name, session_id, root_semantic_kind, start_ns, end_ns, "
+    "duration_ns, span_count, error_count, tokens_in, tokens_out, cost, is_agent"
+)
+_ROOT_PICK = (
+    "SELECT s.name, s.service_name, s.session_id, s.semantic_kind FROM spans s WHERE s.project_id = ? AND s.trace_id = ? "
+    "AND NOT EXISTS (SELECT 1 FROM spans p WHERE p.project_id = s.project_id AND p.trace_id = s.trace_id "
+    "AND p.span_id = s.parent_span_id) ORDER BY s.start_ns, s.span_id LIMIT 1"
+)
+# Recompute one trace's summary row from its spans (idempotent, so re-ingested spans never double count).
+_REFRESH_SUMMARY = (
+    f"INSERT OR REPLACE INTO trace_summary ({_SUMMARY_COLS}) "
+    f"SELECT ?, ?, r.name, r.service_name, r.session_id, r.semantic_kind, a.start_ns, a.end_ns, a.end_ns - a.start_ns, "
+    f"a.span_count, a.error_count, a.tokens_in, a.tokens_out, a.cost, a.is_agent "
+    f"FROM (SELECT {_AGG} FROM spans WHERE project_id = ? AND trace_id = ?) a LEFT JOIN ({_ROOT_PICK}) r"
+)
+_BACKFILL_SUMMARY = (
+    f"INSERT OR REPLACE INTO trace_summary ({_SUMMARY_COLS}) "
+    "SELECT a.project_id, a.trace_id, r.name, r.service_name, r.session_id, r.semantic_kind, a.start_ns, a.end_ns, "
+    "a.end_ns - a.start_ns, a.span_count, a.error_count, a.tokens_in, a.tokens_out, a.cost, a.is_agent FROM "
+    f"(SELECT project_id, trace_id, {_AGG} FROM spans GROUP BY project_id, trace_id) a "
+    "LEFT JOIN (SELECT project_id, trace_id, name, service_name, session_id, semantic_kind, ROW_NUMBER() OVER ("
+    "PARTITION BY project_id, trace_id ORDER BY start_ns, span_id) AS rn FROM spans s WHERE NOT EXISTS ("
+    "SELECT 1 FROM spans p WHERE p.project_id = s.project_id AND p.trace_id = s.trace_id AND p.span_id = s.parent_span_id)) r "
+    "ON r.project_id = a.project_id AND r.trace_id = a.trace_id AND r.rn = 1"
+)
 
 
 def _now_ms() -> int:
@@ -434,6 +441,8 @@ class Store:
         self._conn.execute("BEGIN IMMEDIATE")
         try:
             self._conn.executemany(_UPSERT_SPAN, rows)
+            touched = {span.trace_id for span in spans}
+            self._conn.executemany(_REFRESH_SUMMARY, [(project_id, t, project_id, t, project_id, t) for t in touched])
             if content_rows:
                 self._conn.executemany(_UPSERT_CONTENT, content_rows)
         except Exception:
@@ -479,38 +488,43 @@ class Store:
         ).fetchone()
         return None if row is None else _trace_summary_from_row(row)
 
-    def list_traces(self, project_id: int, trace_filter: TraceFilter | None = None) -> list[TraceSummary]:
-        trace_filter = trace_filter or TraceFilter()
+    def _trace_where(self, project_id: int, f: TraceFilter) -> tuple[str, list]:
         clauses: list[str] = ["ts.project_id = ?"]
         params: list[object] = [project_id]
-        if trace_filter.start_ns is not None:
+        if f.start_ns is not None:
             clauses.append("ts.start_ns >= ?")
-            params.append(trace_filter.start_ns)
-        if trace_filter.end_ns is not None:
+            params.append(f.start_ns)
+        if f.end_ns is not None:
             clauses.append("ts.start_ns <= ?")
-            params.append(trace_filter.end_ns)
-        if trace_filter.service_name is not None:
+            params.append(f.end_ns)
+        if f.service_name is not None:
             clauses.append("ts.service_name = ?")
-            params.append(trace_filter.service_name)
-        if trace_filter.agent_only:
-            clauses.append(f"EXISTS (SELECT 1 FROM spans a WHERE a.project_id = ts.project_id "
-                           f"AND a.trace_id = ts.trace_id AND {_agent_sql('a')})")
-        if trace_filter.error_only:
+            params.append(f.service_name)
+        if f.agent_only:
+            clauses.append("ts.is_agent = 1")
+        if f.error_only:
             clauses.append("ts.error_count > 0")
-        if trace_filter.span_name_text:
-            clauses.append(
-                "EXISTS (SELECT 1 FROM spans s "
-                "WHERE s.project_id = ts.project_id AND s.trace_id = ts.trace_id AND s.name LIKE ?)"
-            )
-            params.append(f"%{trace_filter.span_name_text}%")
+        if f.span_name_text:
+            clauses.append("EXISTS (SELECT 1 FROM spans s WHERE s.project_id = ts.project_id "
+                           "AND s.trace_id = ts.trace_id AND s.name LIKE ?)")
+            params.append(f"%{f.span_name_text}%")
+        return " AND ".join(clauses), params
 
-        where = f"WHERE {' AND '.join(clauses)}"
-        sql = (
-            f"SELECT {_TRACE_SUMMARY_COLUMNS} FROM trace_summary ts {where} "
-            "ORDER BY ts.start_ns DESC, ts.trace_id ASC"
-        )
-        rows = self._conn.execute(sql, params).fetchall()
-        return [_trace_summary_from_row(row) for row in rows]
+    def list_traces(self, project_id: int, trace_filter: TraceFilter | None = None, limit: int | None = None,
+                    after: tuple[int, bytes] | None = None) -> list[TraceSummary]:
+        """Newest first. ``after`` = (start_ns, trace_id) of the last row seen: keyset pagination, no OFFSET."""
+        where, params = self._trace_where(project_id, trace_filter or TraceFilter())
+        if after is not None:
+            where += " AND (ts.start_ns < ? OR (ts.start_ns = ? AND ts.trace_id > ?))"
+            params += [after[0], after[0], after[1]]
+        sql = f"SELECT {_TRACE_SUMMARY_COLUMNS} FROM trace_summary ts WHERE {where} ORDER BY ts.start_ns DESC, ts.trace_id ASC"
+        if limit is not None:
+            sql += f" LIMIT {int(limit)}"
+        return [_trace_summary_from_row(row) for row in self._conn.execute(sql, params)]
+
+    def count_traces(self, project_id: int, trace_filter: TraceFilter | None = None) -> int:
+        where, params = self._trace_where(project_id, trace_filter or TraceFilter())
+        return self._conn.execute(f"SELECT COUNT(*) FROM trace_summary ts WHERE {where}", params).fetchone()[0]
 
     def list_sessions(self, project_id: int) -> list[SessionSummary]:
         rows = self._conn.execute(
@@ -586,12 +600,18 @@ class Store:
         )
         self._conn.execute("BEGIN IMMEDIATE")
         try:
+            touched = self._conn.execute(f"SELECT DISTINCT project_id, trace_id FROM ({pick})", params).fetchall()
             self._conn.execute(
                 f"DELETE FROM span_content WHERE (project_id, trace_id, span_id) IN ({pick})", params
             )
             cur = self._conn.execute(
                 f"DELETE FROM spans WHERE (project_id, trace_id, span_id) IN ({pick})", params
             )
+            for p, t in touched:  # summaries follow their spans: gone with the last span, recomputed otherwise
+                if self._conn.execute("SELECT 1 FROM spans WHERE project_id = ? AND trace_id = ? LIMIT 1", (p, t)).fetchone():
+                    self._conn.execute(_REFRESH_SUMMARY, (p, t, p, t, p, t))
+                else:
+                    self._conn.execute("DELETE FROM trace_summary WHERE project_id = ? AND trace_id = ?", (p, t))
         except Exception:
             self._conn.execute("ROLLBACK")
             raise

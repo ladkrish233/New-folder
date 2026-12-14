@@ -102,9 +102,9 @@ def _theme(theme: str) -> str:
 def trace_list(request: Request, theme: str = "", all: int = 0, store: Store = Depends(get_store),
                scope: Scope = Depends(ui_scope)):
     """Live view: newest agent traces (all=1: every trace), oldest first, each collapsed to its root row."""
-    recent = list(reversed(store.list_traces(scope.project_id, TraceFilter(agent_only=not all))[:LIVE_TRACES]))
+    recent = list(reversed(store.list_traces(scope.project_id, TraceFilter(agent_only=not all), LIVE_TRACES)))
     groups = [_group(*_rows(spans, bool(all)), spans) for spans in (store.get_trace(scope.project_id, t.trace_id) for t in recent)]
-    first_run = not groups and not store.list_traces(scope.project_id)
+    first_run = not groups and not store.list_traces(scope.project_id, None, 1)
     flash = None
     if first_run:
         m = re.fullmatch(r"token~([A-Za-z0-9_\-]{10,120})", request.cookies.get("olf_flash", ""))

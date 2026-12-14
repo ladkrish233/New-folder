@@ -40,7 +40,7 @@ def client(tmp_path):
 
 
 def test_list_traces_paginates_newest_first(client):
-    body = client.get("/api/traces", params={"limit": 2}).json()
+    body = client.get("/api/traces", params={"limit": 2, "count": 1}).json()
     assert body["total"] == 3 and body["limit"] == 2 and body["offset"] == 0
     assert [i["trace_id"] for i in body["items"]] == [tid(3).hex(), tid(2).hex()]
     page2 = client.get("/api/traces", params={"limit": 2, "offset": 2}).json()

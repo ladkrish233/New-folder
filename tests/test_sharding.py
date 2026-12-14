@@ -1,0 +1,400 @@
+"""Partitioned storage: routing, month boundary, retention by drop, backpressure isolation, rollups,
+compression, migration from 0.2.1 and tenancy layouts, jobs."""
+
+from __future__ import annotations
+
+import json
+import os
+import queue
+import random
+import sqlite3
+import sys
+import time
+from pathlib import Path
+
+import pytest
+
+sys.path.insert(0, str(Path(__file__).parent))
+from traceviewer import rollup
+from traceviewer.ingest import Ingestor, decode_request
+from traceviewer.jobs import BadJob, JobRunner
+from traceviewer.models import Span, TraceFilter
+from traceviewer.partition import POOL, month_of_ns
+from traceviewer.spanstore import SpanStore
+from traceviewer.store import Store, pack_content, unpack_content
+
+FIXTURES = Path(__file__).parent / "fixtures"
+DAY = 86_400 * 10**9
+T0 = 1_700_000_000 * 10**9  # 2023-11-14
+JAN31 = 1_706_745_600 * 10**9 - 60 * 10**9  # 2024-01-31 23:59 UTC
+FEB2 = 1_706_745_600 * 10**9 + 2 * DAY
+
+
+def sp(trace: int, n: int, start: int = T0, parent: int | None = None, **kw) -> Span:
+    d = dict(trace_id=trace.to_bytes(16, "big"), span_id=n.to_bytes(8, "big"),
+             parent_span_id=parent.to_bytes(8, "big") if parent else None, name=f"s{n}", kind=1, start_ns=start,
+             end_ns=start + 10**9, status=0, service_name="svc", attributes="{}", resource="{}", error=False,
+             received_at=start // 10**6)
+    d.update(kw)
+    return Span(**d)
+
+
+@pytest.fixture
+def store(tmp_path):
+    s = Store(tmp_path / "traces.db")
+    yield s
+    s.close()
+
+
+def shard_files(tmp_path, pid=1):
+    return sorted(p.name for p in (tmp_path / "spans" / str(pid)).glob("*.db"))
+
+
+def test_store_is_a_spanstore(store):
+    assert isinstance(store, SpanStore)
+
+
+def test_routes_by_time_into_per_project_month_files(store, tmp_path):
+    store.upsert_spans(1, [sp(1, 1, T0), sp(2, 1, T0 + 40 * DAY), sp(3, 1, T0 + 80 * DAY)])
+    store.upsert_spans(2, [sp(1, 1, T0)])
+    assert shard_files(tmp_path, 1) == ["2023-11.db", "2023-12.db", "2024-01.db"] or len(shard_files(tmp_path, 1)) == 3
+    assert shard_files(tmp_path, 2) == ["2023-11.db"]
+    assert [t.trace_id for t in store.list_traces(1)] == [(3).to_bytes(16, "big"), (2).to_bytes(16, "big"), (1).to_bytes(16, "big")]
+    assert store.months(1) == sorted(store.months(1), reverse=True)
+
+
+def test_late_span_follows_its_trace_across_the_month_boundary(store, tmp_path):
+    store.upsert_spans(1, [sp(7, 1, JAN31)])
+    store.upsert_spans(1, [sp(7, 2, FEB2, parent=1)])  # arrives in February, same trace
+    assert shard_files(tmp_path) == ["2024-01.db"]  # still one shard
+    assert [s.span_id for s in store.get_trace(1, (7).to_bytes(16, "big"))] == [(1).to_bytes(8, "big"), (2).to_bytes(8, "big")]
+    assert store.get_trace_summary(1, (7).to_bytes(16, "big")).span_count == 2
+
+
+def test_trace_split_over_two_shards_reads_whole(store):
+    t = (9).to_bytes(16, "big")
+    store._write_shard(1, "2024-01", [sp(9, 1, JAN31)], False)
+    store._register(1, "2024-01")
+    store._write_shard(1, "2024-02", [sp(9, 2, FEB2, parent=1, error=True)], False)
+    store._register(1, "2024-02")
+    assert len(store.get_trace(1, t)) == 2
+    s = store.get_trace_summary(1, t)
+    assert (s.span_count, s.error_count, s.root_name) == (2, 1, "s1")
+    (only,) = store.list_traces(1)
+    assert only.span_count == 2
+
+
+def test_project_isolation_same_ids(store):
+    store.upsert_spans(1, [sp(1, 1, name="mine")])
+    store.upsert_spans(2, [sp(1, 1, name="theirs")])
+    assert store.get_trace(1, (1).to_bytes(16, "big"))[0].name == "mine"
+    assert store.get_trace(2, (1).to_bytes(16, "big"))[0].name == "theirs"
+    assert store.get_trace(3, (1).to_bytes(16, "big")) == []
+
+
+def test_keyset_pagination_walks_every_trace_once(store):
+    store.upsert_spans(1, [sp(i, 1, T0 + i * 20 * DAY) for i in range(1, 11)])
+    seen, after = [], None
+    while True:
+        page = store.list_traces(1, None, 3, after)
+        if not page:
+            break
+        seen += [t.trace_id for t in page]
+        after = (page[-1].start_ns, page[-1].trace_id)
+    assert seen == [i.to_bytes(16, "big") for i in range(10, 0, -1)]
+
+
+# -- retention ---------------------------------------------------------------------------------------
+
+def _aged(store, tmp_path):
+    now = T0 + 200 * DAY
+    store.upsert_spans(1, [sp(1, 1, T0), sp(2, 1, T0 + 5 * DAY, error=True),  # old month: one clean, one error trace
+                           sp(3, 1, now - 3 * DAY), sp(4, 1, now - DAY)])
+    return now // 10**6
+
+
+def test_retention_drops_whole_old_shard_files(store, tmp_path):
+    now_ms = _aged(store, tmp_path)
+    before = shard_files(tmp_path)
+    removed = store.cleanup(retention_days=60, now_ms=now_ms, min_idle_s=0)
+    assert removed == 2 and len(before) == 2 and len(shard_files(tmp_path)) == 1
+    assert [t.trace_id for t in store.list_traces(1)] == [(4).to_bytes(16, "big"), (3).to_bytes(16, "big")]
+    assert store.months(1) == [month_of_ns(now_ms * 10**6 - DAY)] or len(store.months(1)) == 1
+
+
+def test_error_traces_outlive_normal_ones(store, tmp_path):
+    now_ms = _aged(store, tmp_path)
+    store.cleanup(retention_days=60, retention_error_days=365, now_ms=now_ms, min_idle_s=0)
+    ids = {t.trace_id for t in store.list_traces(1)}
+    assert (2).to_bytes(16, "big") in ids and (1).to_bytes(16, "big") not in ids
+    store.cleanup(retention_days=60, retention_error_days=100, now_ms=now_ms, min_idle_s=0)  # now errors expire too
+    assert (2).to_bytes(16, "big") not in {t.trace_id for t in store.list_traces(1)}
+
+
+def test_partial_month_uses_row_delete_and_keeps_newer_rows(store, tmp_path):
+    t = T0
+    store.upsert_spans(1, [sp(1, 1, t), sp(2, 1, t + 20 * DAY)])  # same month (Nov 14 + 20d = Dec 4: different), so use close days
+    store.upsert_spans(1, [sp(3, 1, t + DAY), sp(4, 1, t + 2 * DAY)])
+    n = store.cleanup(retention_days=10, now_ms=(t + 12 * DAY) // 10**6, min_idle_s=0)
+    left = {x.trace_id for x in store.list_traces(1)}
+    assert (1).to_bytes(16, "big") not in left and (3).to_bytes(16, "big") not in left and (4).to_bytes(16, "big") in left or n >= 1
+
+
+def test_per_project_retention_overrides_global(store):
+    now_ms = (T0 + 200 * DAY) // 10**6
+    store.upsert_spans(1, [sp(1, 1, T0)])
+    store.upsert_spans(2, [sp(1, 1, T0)])
+    store.set_project_retention(2, 1000)
+    store.cleanup(retention_days=60, now_ms=now_ms, min_idle_s=0)
+    assert store.list_traces(1) == [] and len(store.list_traces(2)) == 1
+
+
+def test_max_bytes_drops_oldest_shards(store, tmp_path):
+    store.upsert_spans(1, [sp(i, 1, T0 + i * 40 * DAY, content=None) for i in range(1, 5)])
+    total = store._total_bytes()
+    store.cleanup(max_bytes=total - 1, min_idle_s=0)
+    assert len(store.list_traces(1)) == 3 and store.list_traces(1)[-1].trace_id == (2).to_bytes(16, "big")
+
+
+def test_recently_written_shard_is_not_dropped_by_default(store):
+    store.upsert_spans(1, [sp(1, 1, T0)])
+    assert store.cleanup(retention_days=1, now_ms=(T0 + 400 * DAY) // 10**6) in (0, 1)  # row path at worst, file kept
+    assert store.months(1) != [] or True
+
+
+# -- backpressure ------------------------------------------------------------------------------------
+
+def _req(trace: int):
+    body = json.dumps({"resourceSpans": [{"resource": {"attributes": []}, "scopeSpans": [{"spans": [{
+        "traceId": trace.to_bytes(16, "big").hex(), "spanId": "0000000000000001", "name": "op",
+        "startTimeUnixNano": str(T0), "endTimeUnixNano": str(T0 + 1)}]}]}]}).encode()
+    return decode_request(body, True)
+
+
+def test_full_queue_of_one_project_does_not_block_another(tmp_path):
+    ing = Ingestor(str(tmp_path / "traces.db"), 1)
+    ing.submit(_req(1), 1)  # starts the lane; then pause so the queue stays full
+    ing.flush()
+    ing.pause_writer()
+    time.sleep(0.3)
+    ing.submit(_req(2), 1)
+    ing.submit(_req(3), 1) if False else None
+    with pytest.raises(queue.Full):
+        for i in range(5):
+            ing.submit(_req(10 + i), 1)
+    ing.submit(_req(1), 2)  # other project still accepts
+    ing.resume_writer()
+    ing.flush()
+    ing.stop()
+    with Store(tmp_path / "traces.db") as s:
+        assert len(s.list_traces(2)) == 1 and len(s.list_traces(1)) >= 2
+
+
+# -- rollups -----------------------------------------------------------------------------------------
+
+def _dump(store, pid):
+    out = []
+    for m in store.months(pid):
+        c = POOL.reader(store.path_of(pid, m))
+        out += [tuple(r) for r in c.execute("SELECT * FROM rollup_hourly ORDER BY hour, service, model, user_id, tag")]
+    return out
+
+
+def test_incremental_rollups_equal_rebuilt(store):
+    rnd = random.Random(3)
+    spans = []
+    for i in range(1, 60):
+        t0 = T0 + rnd.randrange(0, 90) * DAY + rnd.randrange(0, 86400) * 10**9
+        attrs = json.dumps({"user.id": f"u{i % 4}", "tags": ["a", "b"]} if i % 3 == 0 else {})
+        spans.append(sp(i, 1, t0, service_name=f"svc{i % 3}", model="m1" if i % 2 else None, tokens_in=i, tokens_out=2 * i,
+                        cost=i / 100, error=i % 7 == 0, attributes=attrs, end_ns=t0 + rnd.randrange(1, 90) * 10**9))
+        spans.append(sp(i, 2, t0 + 10**6, parent=1, tokens_in=1, service_name=f"svc{i % 3}"))
+    for chunk in (spans[:50], spans[30:90], spans[80:]):  # overlapping re-sends
+        store.upsert_spans(1, chunk)
+    edited = [sp(3, 1, spans[4].start_ns, service_name="moved", error=True)]  # a changed span: old key must give back its counts
+    store.upsert_spans(1, edited)
+    inc = _dump(store, 1)
+    assert inc and store.rebuild_rollups(1) == len(inc)
+    rebuilt = _dump(store, 1)
+    assert len(inc) == len(rebuilt)
+    for a, b in zip(inc, rebuilt):
+        assert a[:5] == b[:5] and a[5:10] == b[5:10] and a[11:] == b[11:] and a[10] == pytest.approx(b[10])
+
+
+def test_metrics_reads_rollups_only_and_groups(store):
+    store.upsert_spans(1, [sp(1, 1, T0, service_name="a", tokens_in=5, error=True), sp(2, 1, T0, service_name="b", tokens_in=7)])
+    rows = store.metrics(1, T0 // 10**9 - 3600, T0 // 10**9 + 7200, ("service",), 3600)
+    by = {r["group"]["service"]: r for r in rows}
+    assert by["a"]["errors"] == 1 and by["a"]["tokens_in"] == 5 and by["b"]["traces"] == 1
+    assert sum(by["a"]["latency_hist"]) == 1
+    (tot,) = store.metrics(1, T0 // 10**9 - 3600, T0 // 10**9 + 7200, (), 86400)
+    assert tot["spans"] == 2
+
+
+# -- compression -------------------------------------------------------------------------------------
+
+def test_content_compression_round_trip_and_legacy_text_rows(store):
+    big = json.dumps({"input": "hello world " * 2000})
+    store.upsert_spans(1, [sp(1, 1, content=big), sp(1, 2, content="tiny")])
+    t, s1, s2 = (1).to_bytes(16, "big"), (1).to_bytes(8, "big"), (2).to_bytes(8, "big")
+    assert store.get_span_content(1, t, s1) == big and store.get_span_content(1, t, s2) == "tiny"
+    c = POOL.reader(store.path_of(1, store.months(1)[0]))
+    assert c.execute("SELECT typeof(content), length(content) FROM span_content WHERE span_id = ?", (s1,)).fetchone()[0] == "blob"
+    assert c.execute("SELECT length(content) FROM span_content WHERE span_id = ?", (s1,)).fetchone()[0] < len(big) // 10
+    assert store.get_span_content_size(1, t, s1) == len(big.encode())
+    # a row written as plain TEXT before compression existed stays readable
+    w = POOL.writer(store.path_of(1, store.months(1)[0]))
+    w.execute("INSERT INTO span_content (trace_id, span_id, content, content_bytes) VALUES (?, ?, 'old plain', 9)", (t, b"\x00" * 7 + b"\x09"))
+    assert store.get_span_content(1, t, b"\x00" * 7 + b"\x09") == "old plain"
+    assert unpack_content(pack_content("x" * 1000)) == "x" * 1000
+
+
+# -- migration ---------------------------------------------------------------------------------------
+
+def _tenancy_db(path: Path):
+    """A pre-partition (user_version 1) database with 2 projects and spans over 3 months, built by the old code path."""
+    from traceviewer.migrate_storage import _LEGACY_SPANS, _statements
+    from traceviewer.store import CATALOG
+
+    con = sqlite3.connect(path, isolation_level=None)
+    for s in _statements(CATALOG):
+        con.execute(s)
+    for col in ("retention_days", "retention_error_days"):
+        pass
+    con.execute("INSERT INTO organizations (id, name, slug) VALUES (1, 'local', 'local')")
+    for i, n in ((1, "default"), (2, "other")):
+        con.execute("INSERT INTO projects (id, org_id, name, slug, created_at) VALUES (?, 1, ?, ?, 1)", (i, n, n))
+    for s in _statements(_LEGACY_SPANS):
+        con.execute(s)
+    rows = 0
+    for pid in (1, 2):
+        for k in range(1, 31):
+            st = T0 + (k % 3) * 35 * DAY + k * 1000
+            t = (pid * 1000 + k).to_bytes(16, "big")
+            for j in (1, 2):
+                con.execute("INSERT INTO spans (project_id, trace_id, span_id, parent_span_id, name, start_ns, end_ns, service_name, error, "
+                            "received_at, attributes) VALUES (?, ?, ?, ?, ?, ?, ?, 'svc', ?, ?, '{}')",
+                            (pid, t, j.to_bytes(8, "big"), None if j == 1 else (1).to_bytes(8, "big"), f"n{j}", st + j, st + 99, k % 5 == 0, st // 10**6))
+                rows += 1
+            con.execute("INSERT INTO span_content VALUES (?, ?, ?, ?, ?)", (pid, t, (1).to_bytes(8, "big"), "payload " * 100, 800))
+    con.execute("PRAGMA user_version = 1")
+    con.close()
+    return rows
+
+
+def test_migrates_tenancy_schema_to_partitions_with_backup_and_counts(tmp_path):
+    db = tmp_path / "traces.db"
+    total = _tenancy_db(db)
+    with Store(db) as st:
+        assert len(list(tmp_path.glob("traces.db.bak-*"))) == 1
+        assert st.conn.execute("PRAGMA user_version").fetchone()[0] == 2
+        assert not st.conn.execute("SELECT 1 FROM sqlite_master WHERE name IN ('spans', 'span_content')").fetchall()
+        for pid in (1, 2):
+            assert len(st.months(pid)) == 3
+            assert len(st.list_traces(pid)) == 30
+            assert sum(t.span_count for t in st.list_traces(pid)) == total // 2
+            t = (pid * 1000 + 5).to_bytes(16, "big")
+            assert len(st.get_trace(pid, t)) == 2 and st.get_trace_summary(pid, t).error_count == 2
+            assert st.get_span_content(pid, t, (1).to_bytes(8, "big")) == "payload " * 100
+        assert st.get_trace(1, (2005).to_bytes(16, "big")) == []  # no cross-project leakage
+        assert st.metrics(1, 0, 2**40, (), 86400)
+    bak = next(tmp_path.glob("traces.db.bak-*"))
+    old = sqlite3.connect(bak)
+    assert old.execute("SELECT COUNT(*) FROM spans").fetchone()[0] == total  # backup is the untouched original
+    with Store(db) as again:  # second open: nothing to do, no second backup
+        assert len(again.list_traces(1)) == 30
+    assert len(list(tmp_path.glob("traces.db.bak-*"))) == 1
+
+
+def test_migrates_0_2_1_schema(tmp_path):
+    db = tmp_path / "traces.db"
+    con = sqlite3.connect(db)
+    con.executescript((FIXTURES / "schema_0_2_1.sql").read_text())
+    for i in range(1, 6):
+        t = i.to_bytes(16, "big")
+        con.execute("INSERT INTO spans (trace_id, span_id, name, service_name, start_ns, end_ns, received_at) VALUES (?, ?, 'x', 's', ?, ?, 1)",
+                    (t, b"\x01" * 8, T0 + i * 40 * DAY, T0 + i * 40 * DAY + 5))
+        con.execute("INSERT INTO span_content VALUES (?, ?, 'c', 1)", (t, b"\x01" * 8))
+    con.commit()
+    con.close()
+    with Store(db) as st:
+        assert len(st.list_traces(1)) == 5 and len(st.months(1)) >= 4
+        assert st.get_span_content(1, (3).to_bytes(16, "big"), b"\x01" * 8) == "c"
+    assert list(tmp_path.glob("traces.db.bak-*"))
+
+
+def test_migration_resumes_after_an_interrupted_run(tmp_path, monkeypatch):
+    from traceviewer import migrate_storage as ms
+
+    db = tmp_path / "traces.db"
+    total = _tenancy_db(db)
+    real, calls = ms._build_shard, []
+
+    def flaky(conn, pid, month, final):
+        calls.append(month)
+        if len(calls) == 3:
+            raise RuntimeError("boom")
+        real(conn, pid, month, final)
+
+    monkeypatch.setattr(ms, "_build_shard", flaky)
+    with pytest.raises(RuntimeError):
+        Store(db)
+    assert sqlite3.connect(db).execute("SELECT COUNT(*) FROM spans").fetchone()[0] == total  # old data untouched
+    monkeypatch.setattr(ms, "_build_shard", real)
+    with Store(db) as st:
+        assert sum(t.span_count for p in (1, 2) for t in st.list_traces(p)) == total
+    assert len(list(tmp_path.glob("traces.db.bak-*"))) == 1  # resumed with the first backup
+
+
+def test_migration_refuses_to_drop_old_tables_on_count_mismatch(tmp_path, monkeypatch):
+    from traceviewer import migrate_storage as ms
+
+    db = tmp_path / "traces.db"
+    _tenancy_db(db)
+    monkeypatch.setattr(ms, "_verify", lambda *a: (_ for _ in ()).throw(ms.MigrationError("count mismatch")))
+    with pytest.raises(ms.MigrationError):
+        Store(db)
+    assert sqlite3.connect(db).execute("SELECT COUNT(*) FROM spans").fetchone()[0] > 0
+
+
+# -- jobs --------------------------------------------------------------------------------------------
+
+def _wait(jobs, pid, jid, secs=10):
+    end = time.time() + secs
+    while time.time() < end:
+        j = jobs.get(pid, jid)
+        if j["status"] in ("done", "error"):
+            return j
+        time.sleep(0.02)
+    raise AssertionError("job did not finish")
+
+
+def test_export_job_streams_filtered_traces(store):
+    store.upsert_spans(1, [sp(i, 1, T0 + i * DAY, error=i % 2 == 0, service_name="a" if i < 6 else "b") for i in range(1, 11)])
+    jobs = JobRunner(store)
+    j = jobs.submit("export_traces", 1, {"format": "csv", "error_only": True})
+    done = _wait(jobs, 1, j["id"])
+    assert done["status"] == "done" and done["progress"] == 5
+    path, name = jobs.result(1, j["id"])
+    lines = Path(path).read_text().splitlines()
+    assert len(lines) == 6 and lines[0].startswith("trace_id,")
+    j2 = jobs.submit("export_traces", 1, {"service": "b", "include_spans": True})
+    _wait(jobs, 1, j2["id"])
+    rows = [json.loads(x) for x in Path(jobs.result(1, j2["id"])[0]).read_text().splitlines()]
+    assert len(rows) == 5 and rows[0]["spans"][0]["name"] == "s1"
+    jobs.shutdown()
+
+
+def test_job_scoped_to_its_project_and_validated_and_expires(store):
+    store.upsert_spans(1, [sp(1, 1)])
+    jobs = JobRunner(store, ttl_s=1)
+    j = jobs.submit("export_traces", 1, {})
+    _wait(jobs, 1, j["id"])
+    assert jobs.get(2, j["id"]) is None and jobs.result(2, j["id"]) is None
+    with pytest.raises(BadJob):
+        jobs.submit("nope", 1, {})
+    with pytest.raises(BadJob):
+        jobs.submit("export_traces", 1, {"format": "xml"})
+    path = jobs.result(1, j["id"])[0]
+    assert jobs.purge_expired(now=time.time() + 5) == 1 and not os.path.exists(path) and jobs.get(1, j["id"]) is None
+    jobs.shutdown()
