@@ -143,87 +143,94 @@ def to_spans(
     return spans, rejected
 
 
+class _Lane:
+    """One project's bounded queue and its writer thread."""
+
+    def __init__(self, size: int):
+        self.q: queue.Queue[list[Span] | None] = queue.Queue(maxsize=size)
+        self.thread: threading.Thread | None = None
+
+
 class Ingestor:
-    """Bounded queue drained by one writer thread that owns the Store."""
+    """Per-project bounded queues, one writer thread each. A full queue raises ``queue.Full`` for that project
+    only (HTTP 429); other projects keep ingesting. Writers coalesce what is already queued into one
+    transaction per shard."""
+
+    COALESCE_SPANS = 4000
 
     def __init__(self, db_path: str, queue_size: int, normalize: Normalizer | None = None):
         self._db_path = db_path
-        self._q: queue.Queue[tuple[int, list[Span]]] = queue.Queue(maxsize=queue_size)
+        self._size = queue_size
         self._normalize = normalize or normalize_span
         self._lock = threading.Lock()
-        self._thread: threading.Thread | None = None
+        self._lanes: dict[int, _Lane] = {}
+        self._store: Store | None = None
         self._stop = threading.Event()
         self._run = threading.Event()
         self._run.set()
 
-    def _start(self) -> None:
+    @property
+    def store(self) -> Store:
         with self._lock:
-            if self._thread is None:
-                self._thread = threading.Thread(target=self._loop, name="ingest-writer", daemon=True)
-                self._thread.start()
+            if self._store is None:
+                self._store = Store(self._db_path)
+            return self._store
 
-    COALESCE_SPANS = 4000  # one transaction per this many spans (or whatever is already queued)
+    def _lane(self, project_id: int) -> _Lane:
+        with self._lock:
+            lane = self._lanes.get(project_id)
+            if lane is None:
+                lane = self._lanes[project_id] = _Lane(self._size)
+            if lane.thread is None:
+                lane.thread = threading.Thread(target=self._loop, args=(project_id, lane), name=f"ingest-{project_id}", daemon=True)
+                lane.thread.start()
+            return lane
 
-    def _drain(self, first: tuple[int, list[Span]]) -> list[tuple[int, list[Span]]]:
-        """First item plus whatever else is already queued, up to COALESCE_SPANS: fewer, larger transactions."""
-        items, n = [first], len(first[1])
-        while n < self.COALESCE_SPANS:
-            try:
-                item = self._q.get_nowait()
-            except queue.Empty:
-                break
-            items.append(item)
-            n += len(item[1])
-        return items
-
-    def _loop(self) -> None:
-        store = Store(self._db_path)
-        try:
-            while not (self._stop.is_set() and self._q.empty()):
-                self._run.wait()
+    def _loop(self, project_id: int, lane: _Lane) -> None:
+        store = self.store
+        while True:
+            self._run.wait()
+            batch = lane.q.get()
+            if batch is None:
+                lane.q.task_done()
+                return
+            taken, n = 1, len(batch)
+            stop_after = False
+            while n < self.COALESCE_SPANS:
                 try:
-                    items = self._drain(self._q.get(timeout=0.1))
+                    nxt = lane.q.get_nowait()
                 except queue.Empty:
-                    continue
-                by_project: dict[int, list[Span]] = {}
-                for project_id, batch in items:
-                    by_project.setdefault(project_id, []).extend(batch)
-                for project_id, batch in by_project.items():
-                    try:
-                        store.upsert_spans(project_id, self._with_sessions(store, project_id, batch))
-                    except Exception:
-                        logger.exception("ingest: dropped batch of %d spans", len(batch))
-                for _ in items:
-                    self._q.task_done()
-        finally:
-            store.close()
-
-    @staticmethod
-    def _with_sessions(store: Store, project_id: int, batch: list[Span]) -> list[Span]:
-        # Session is trace-level but spans arrive across requests: merge in the spans
-        # already stored for these traces, resolve, and re-write any whose id changed.
-        # shortcut: re-reads each touched trace per batch, fine at v1 volumes.
-        new = {(s.trace_id, s.span_id) for s in batch}
-        old = [
-            s for t in {s.trace_id for s in batch}
-            for s in store.get_trace(project_id, t) if (s.trace_id, s.span_id) not in new
-        ]
-        return batch + [s for s in resolve_sessions(batch + old) if (s.trace_id, s.span_id) not in new]
+                    break
+                taken += 1
+                if nxt is None:
+                    stop_after = True
+                    break
+                batch = batch + nxt
+                n += len(nxt)
+            try:
+                store.write_batch(project_id, batch, resolve=True)
+            except Exception:
+                logger.exception("ingest: dropped batch of %d spans (project %s)", len(batch), project_id)
+            finally:
+                for _ in range(taken):
+                    lane.q.task_done()
+            if stop_after:
+                return
 
     @property
     def db_path(self) -> str:
         return self._db_path
 
     def submit(self, req: ExportTraceServiceRequest, project_id: int) -> int:
-        """Enqueue for one project; returns rejected-span count. Raises queue.Full on backpressure."""
+        """Enqueue for one project; returns rejected-span count. Raises queue.Full on that project's backpressure."""
         spans, rejected = to_spans(req, time.time_ns() // 1_000_000, self._normalize)
         if spans:
-            self._start()
-            self._q.put_nowait((project_id, spans))
+            self._lane(project_id).q.put_nowait(spans)
         return rejected
 
     def flush(self) -> None:
-        self._q.join()
+        for lane in list(self._lanes.values()):
+            lane.q.join()
 
     def pause_writer(self) -> None:  # test hook
         self._run.clear()
@@ -234,5 +241,10 @@ class Ingestor:
     def stop(self) -> None:
         self._run.set()
         self._stop.set()
-        if self._thread:
-            self._thread.join(timeout=10)
+        for lane in list(self._lanes.values()):
+            lane.q.put(None)  # blocks only if that queue is still full; writers are draining
+        for lane in list(self._lanes.values()):
+            if lane.thread:
+                lane.thread.join(timeout=10)
+        if self._store is not None:
+            self._store.close()

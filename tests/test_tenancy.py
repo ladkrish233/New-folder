@@ -409,7 +409,8 @@ def test_owner_can_rename_and_delete_org_last_owner_is_protected(srv):
     assert srv.post(c, "/o/acme/settings/organization/delete", "/account", confirm="wrong").status_code == 400
     assert srv.post(c, "/o/acme/settings/organization/delete", "/account", confirm="acme").status_code == 303
     assert srv.acc.org_by_slug("acme") is None
-    assert sqlite3.connect(srv.db).execute("SELECT COUNT(*) FROM spans WHERE project_id > 1").fetchone()[0] == 0
+    with Store(srv.db) as st:
+        assert [x for x in st.partitions() if x["project_id"] > 1] == []  # the org's span shards are gone too
 
 
 def test_cross_org_admin_cannot_touch_other_orgs_settings_or_tokens(world):
@@ -461,9 +462,9 @@ def test_delete_project_removes_its_spans_and_tokens_only(world):
     r = world.post(c, "/o/acme/settings/projects/alpha/delete", "/o/acme/settings/projects")
     assert r.status_code == 303
     con = sqlite3.connect(world.db)
-    assert con.execute("SELECT COUNT(*) FROM spans WHERE project_id = ?", (world.pa,)).fetchone()[0] == 0
+    assert world.store.partitions(world.pa) == [] and not (world.store.spans_dir / str(world.pa)).exists()
     assert con.execute("SELECT COUNT(*) FROM tokens WHERE project_id = ?", (world.pa,)).fetchone()[0] == 0
-    assert con.execute("SELECT COUNT(*) FROM spans WHERE project_id = ?", (world.pb,)).fetchone()[0] == 2
+    assert len(world.store.get_trace(world.pb, (1).to_bytes(16, "big"))) == 2  # beta keeps its spans
 
 
 def test_breadcrumb_shows_org_and_project_with_only_my_orgs_in_the_switcher(world):

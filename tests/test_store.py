@@ -251,43 +251,44 @@ DAY_MS = 86_400_000
 
 
 def _seed_cleanup(store, now):
-    store.upsert_spans(1, 
-        [
-            make_span(span_id=_sid(1), start_ns=1, received_at=now - 10 * DAY_MS, content="old"),
-            make_span(span_id=_sid(2), start_ns=2, received_at=now - DAY_MS, content="new"),
-        ]
-    )
+    """Two traces by data time: one 10 days old, one 1 day old (retention follows when the trace happened)."""
+    old, new = (now - 10 * DAY_MS) * 10**6, (now - DAY_MS) * 10**6
+    store.upsert_spans(1, [
+        make_span(trace_id=_tid(1), span_id=_sid(1), start_ns=old, end_ns=old + 5, received_at=now, content="old"),
+        make_span(trace_id=_tid(2), span_id=_sid(2), start_ns=new, end_ns=new + 5, received_at=now, content="new"),
+    ])
 
 
 def test_cleanup_default_deletes_nothing(tmp_path):
     with Store(tmp_path / "t.db") as store:
         _seed_cleanup(store, 10**12)
         assert store.cleanup() == 0
-        assert len(store.get_trace(1, _tid(1))) == 2
+        assert len(store.get_trace(1, _tid(1))) == 1
 
 
 def test_cleanup_retention_days_removes_old_spans_and_content(tmp_path):
     now = 10**12
     with Store(tmp_path / "t.db") as store:
         _seed_cleanup(store, now)
-        assert store.cleanup(retention_days=5, now_ms=now) == 1
-        assert [s.span_id for s in store.get_trace(1, _tid(1))] == [_sid(2)]
+        assert store.cleanup(retention_days=5, now_ms=now, min_idle_s=0) == 1
+        assert store.get_trace(1, _tid(1)) == []
         assert store.get_span_content(1, _tid(1), _sid(1)) is None
-        assert store.get_span_content(1, _tid(1), _sid(2)) == "new"
+        assert store.get_span_content(1, _tid(2), _sid(2)) == "new"
 
 
 def test_cleanup_max_bytes_trims_oldest_first(tmp_path):
     path = tmp_path / "t.db"
     with Store(path) as store:
-        store.upsert_spans(1, 
-            [make_span(span_id=_sid(i), start_ns=i, content="x" * 50_000) for i in range(1, 11)]
-        )
-    with Store(path) as store:  # reopen so the WAL is checkpointed into the db file
-        cap = path.stat().st_size // 2
+        # one month, one shard that is still "being written": rows are trimmed oldest first (random text: incompressible)
+        import random
+        rnd = random.Random(1)
+        store.upsert_spans(1, [make_span(trace_id=_tid(i), span_id=_sid(i), start_ns=i * 1000,
+                                         content="".join(rnd.choices("abcdefghij0123456789", k=50_000))) for i in range(1, 11)])
+        cap = store._total_bytes() // 2
         assert store.cleanup(max_bytes=cap) > 0
-        remaining = [s.span_id for s in store.get_trace(1, _tid(1))]
-        assert remaining and _sid(10) in remaining and _sid(1) not in remaining
-        assert path.stat().st_size <= cap
+        remaining = {t.trace_id for t in store.list_traces(1)}
+        assert remaining and _tid(10) in remaining and _tid(1) not in remaining
+        assert store._total_bytes() <= cap
 
 
 def test_agent_only_filters_traces_and_service_spans_like_is_agent_span(tmp_path):

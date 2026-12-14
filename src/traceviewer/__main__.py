@@ -11,6 +11,7 @@ from typing import Sequence
 from .app import create_app, create_otlp_app
 from .config import Config, load_config
 from .ingest import Ingestor
+from .jobs import purge_jobs
 from .store import Store
 
 logger = logging.getLogger("traceviewer")
@@ -21,7 +22,10 @@ def build_parser() -> argparse.ArgumentParser:
     subparsers = parser.add_subparsers(dest="command", required=True)
     serve = subparsers.add_parser("serve", help="run the OTLP ingest and UI server")
     serve.add_argument("--auth", action="store_true", help="server mode (same as OPENLOGFIRE_AUTH=1)")
-    subparsers.add_parser("cleanup", help="apply retention policy to the store")
+    subparsers.add_parser("cleanup", help="apply retention policy to the store (drops old partitions)")
+    mig = subparsers.add_parser("migrate-storage", help="move a single-file database onto per-project monthly partitions")
+    mig.add_argument("--delete-backup", action="store_true", help="remove the backup once counts are verified")
+    subparsers.add_parser("rebuild-rollups", help="recompute the hourly rollup tables from span data")
     return parser
 
 
@@ -30,7 +34,8 @@ CLEANUP_INTERVAL_S = 3600
 
 def run_cleanup(config: Config) -> int:
     with Store(config.db_path) as store:
-        n = store.cleanup(config.retention_days, config.max_bytes)
+        n = store.cleanup(config.retention_days, config.max_bytes, retention_error_days=config.retention_error_days)
+        purge_jobs(store, config.job_ttl_s)
     logger.info("cleanup: deleted %d spans db=%s", n, config.db_path)
     return n
 
@@ -38,8 +43,7 @@ def run_cleanup(config: Config) -> int:
 def start_cleanup_loop(config: Config, stop: threading.Event,
                        interval: float = CLEANUP_INTERVAL_S) -> threading.Thread | None:
     """Background retention: only when a limit is configured. Errors are logged, never fatal."""
-    if config.retention_days is None and config.max_bytes is None:
-        return None
+    # always runs: per-project retention lives in the catalog and expired export jobs need purging
 
     def loop() -> None:
         while not stop.is_set():
@@ -105,6 +109,16 @@ def main(argv: Sequence[str] | None = None, *, server=None) -> int:
 
     if args.command == "cleanup":
         run_cleanup(config)
+        return 0
+
+    if args.command == "migrate-storage":
+        with Store(config.db_path, delete_backup=args.delete_backup) as store:
+            print(store.migration or "already on the partitioned layout; nothing to do")
+        return 0
+
+    if args.command == "rebuild-rollups":
+        with Store(config.db_path) as store:
+            print(f"rebuilt {store.rebuild_rollups()} rollup rows")
         return 0
 
     return 1

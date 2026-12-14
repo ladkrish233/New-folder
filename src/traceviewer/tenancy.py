@@ -207,7 +207,10 @@ class Accounts:
                 self._c.execute(f"DELETE FROM {t} WHERE org_id = ?", (org_id,))
             self._c.execute("DELETE FROM organizations WHERE id = ?", (org_id,))
 
+        ids = [p["id"] for p in self._all("SELECT id FROM projects WHERE org_id = ?", (org_id,))]
         self._tx(go)
+        for i in ids:
+            self._store.drop_project_data(i)
 
     def members(self, org_id: int) -> list[sqlite3.Row]:
         return self._all("SELECT u.id, u.email, u.is_active, m.role FROM memberships m JOIN users u ON u.id = m.user_id "
@@ -272,12 +275,13 @@ class Accounts:
         return self._one("SELECT * FROM projects WHERE id = ?", (project_id,))
 
     def _drop_project(self, project_id: int) -> None:
-        for t in ("span_content", "spans", "tokens"):
+        for t in ("tokens", "jobs"):
             self._c.execute(f"DELETE FROM {t} WHERE project_id = ?", (project_id,))
         self._c.execute("DELETE FROM projects WHERE id = ?", (project_id,))
 
     def delete_project(self, project_id: int) -> None:
         self._tx(lambda: self._drop_project(project_id))
+        self._store.drop_project_data(project_id)
         self._local_ids = {k: v for k, v in self._local_ids.items() if v != project_id}
 
     def local_project_id(self, name: str | None) -> int:

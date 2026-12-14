@@ -48,6 +48,8 @@ class Config:
     db_path: str = DEFAULT_DB_PATH
     retention_days: int | None = None
     max_bytes: int | None = None
+    retention_error_days: int | None = None  # RETENTION_ERROR_DAYS: error traces outlive normal ones (>= RETENTION_DAYS)
+    job_ttl_s: int = 86_400  # JOB_TTL_S: finished export jobs and their result files are removed after this
     max_request_bytes: int = DEFAULT_MAX_REQUEST_BYTES
     ingest_queue_size: int = DEFAULT_INGEST_QUEUE_SIZE
     embed_origins: tuple[str, ...] = ()
@@ -82,6 +84,8 @@ def load_config(env: Mapping[str, str] | None = None) -> Config:
         db_path=env.get("DB_PATH") or _default_db_path(),
         retention_days=_optional_int(env, "RETENTION_DAYS"),
         max_bytes=_optional_int(env, "MAX_BYTES"),
+        retention_error_days=_optional_int(env, "RETENTION_ERROR_DAYS"),
+        job_ttl_s=_optional_int(env, "JOB_TTL_S") or 86_400,
         max_request_bytes=_optional_int(env, "MAX_REQUEST_BYTES") or DEFAULT_MAX_REQUEST_BYTES,
         ingest_queue_size=_optional_int(env, "INGEST_QUEUE_SIZE") or DEFAULT_INGEST_QUEUE_SIZE,
         embed_origins=tuple(env.get("EMBED_ORIGINS", "").replace(",", " ").split()),

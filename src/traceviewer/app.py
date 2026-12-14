@@ -105,6 +105,8 @@ def create_app(config: Config | None = None, store: Store | None = None,
     async def lifespan(_: FastAPI):
         yield
         ingest.stop()
+        if getattr(app.state, "jobs", None) is not None:
+            app.state.jobs.shutdown()
         auth.close()
 
     app = FastAPI(title="traceviewer", lifespan=lifespan)

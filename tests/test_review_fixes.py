@@ -72,8 +72,12 @@ def test_serve_listens_on_otlp_and_ui_ports(tmp_path):
 
 
 # 2. retention loop
-def test_cleanup_loop_off_without_limits(tmp_path):
-    assert start_cleanup_loop(Config(db_path=str(tmp_path / "c.db")), threading.Event()) is None
+def test_cleanup_loop_runs_even_without_global_limits(tmp_path):
+    stop = threading.Event()  # per-project retention and job purging need it
+    t = start_cleanup_loop(Config(db_path=str(tmp_path / "c.db")), stop, interval=3600)
+    assert t is not None
+    stop.set()
+    t.join(5)
 
 
 def test_cleanup_loop_deletes_old_spans(tmp_path):

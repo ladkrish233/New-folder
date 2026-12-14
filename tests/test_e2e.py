@@ -164,12 +164,14 @@ def test_error_span_is_flagged_and_filterable(env):
 
 
 def test_cli_cleanup_applies_retention_to_same_db(env, monkeypatch):
-    env.post_otlp(_req(agent_trace))
+    env.post_otlp(_req(agent_trace))  # T1 happened in 1970: retention follows when a trace happened, not when it arrived
+    env.post_otlp(_req(lambda sc: _span(sc, T2, BAD, None, "fresh", time.time_ns())))
     monkeypatch.setenv("RETENTION_DAYS", "1")
     assert main(["cleanup"]) == 0
-    assert env.get(f"/api/traces/{T1.hex()}").status_code == 200  # fresh spans survive
+    assert env.get(f"/api/traces/{T1.hex()}").status_code == 404
+    assert env.get(f"/api/traces/{T2.hex()}").status_code == 200  # fresh spans survive
     time.sleep(0.01)
     monkeypatch.setenv("RETENTION_DAYS", "0")
     assert main(["cleanup"]) == 0
-    assert env.get(f"/api/traces/{T1.hex()}").status_code == 404
+    assert env.get(f"/api/traces/{T2.hex()}").status_code == 404
     assert env.get("/api/traces?count=1").json()["total"] == 0

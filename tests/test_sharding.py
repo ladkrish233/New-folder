@@ -57,7 +57,7 @@ def test_store_is_a_spanstore(store):
 def test_routes_by_time_into_per_project_month_files(store, tmp_path):
     store.upsert_spans(1, [sp(1, 1, T0), sp(2, 1, T0 + 40 * DAY), sp(3, 1, T0 + 80 * DAY)])
     store.upsert_spans(2, [sp(1, 1, T0)])
-    assert shard_files(tmp_path, 1) == ["2023-11.db", "2023-12.db", "2024-01.db"] or len(shard_files(tmp_path, 1)) == 3
+    assert shard_files(tmp_path, 1) == ["2023-11.db", "2023-12.db", "2024-02.db"]
     assert shard_files(tmp_path, 2) == ["2023-11.db"]
     assert [t.trace_id for t in store.list_traces(1)] == [(3).to_bytes(16, "big"), (2).to_bytes(16, "big"), (1).to_bytes(16, "big")]
     assert store.months(1) == sorted(store.months(1), reverse=True)
@@ -119,7 +119,7 @@ def test_retention_drops_whole_old_shard_files(store, tmp_path):
     removed = store.cleanup(retention_days=60, now_ms=now_ms, min_idle_s=0)
     assert removed == 2 and len(before) == 2 and len(shard_files(tmp_path)) == 1
     assert [t.trace_id for t in store.list_traces(1)] == [(4).to_bytes(16, "big"), (3).to_bytes(16, "big")]
-    assert store.months(1) == [month_of_ns(now_ms * 10**6 - DAY)] or len(store.months(1)) == 1
+    assert store.months(1) == ["2024-05"] and shard_files(tmp_path) == ["2024-05.db"]
 
 
 def test_error_traces_outlive_normal_ones(store, tmp_path):
@@ -132,18 +132,18 @@ def test_error_traces_outlive_normal_ones(store, tmp_path):
 
 
 def test_partial_month_uses_row_delete_and_keeps_newer_rows(store, tmp_path):
-    t = T0
-    store.upsert_spans(1, [sp(1, 1, t), sp(2, 1, t + 20 * DAY)])  # same month (Nov 14 + 20d = Dec 4: different), so use close days
-    store.upsert_spans(1, [sp(3, 1, t + DAY), sp(4, 1, t + 2 * DAY)])
-    n = store.cleanup(retention_days=10, now_ms=(t + 12 * DAY) // 10**6, min_idle_s=0)
-    left = {x.trace_id for x in store.list_traces(1)}
-    assert (1).to_bytes(16, "big") not in left and (3).to_bytes(16, "big") not in left and (4).to_bytes(16, "big") in left or n >= 1
+    store.upsert_spans(1, [sp(1, 1, T0), sp(2, 1, T0 + DAY), sp(3, 1, T0 + 3 * DAY)])  # all November
+    n = store.cleanup(retention_days=10, now_ms=(T0 + 12 * DAY + 7200 * 10**9) // 10**6)  # cutoff falls inside the month
+    assert n == 2 and shard_files(tmp_path) == ["2023-11.db"]  # file stays: rows were deleted
+    assert [t.trace_id for t in store.list_traces(1)] == [(3).to_bytes(16, "big")]
+    assert store.get_trace(1, (1).to_bytes(16, "big")) == []
 
 
 def test_per_project_retention_overrides_global(store):
     now_ms = (T0 + 200 * DAY) // 10**6
     store.upsert_spans(1, [sp(1, 1, T0)])
     store.upsert_spans(2, [sp(1, 1, T0)])
+    store.conn.execute("INSERT INTO projects (id, org_id, name, slug, created_at) VALUES (2, 1, 'two', 'two', 1)")
     store.set_project_retention(2, 1000)
     store.cleanup(retention_days=60, now_ms=now_ms, min_idle_s=0)
     assert store.list_traces(1) == [] and len(store.list_traces(2)) == 1
@@ -156,10 +156,14 @@ def test_max_bytes_drops_oldest_shards(store, tmp_path):
     assert len(store.list_traces(1)) == 3 and store.list_traces(1)[-1].trace_id == (2).to_bytes(16, "big")
 
 
-def test_recently_written_shard_is_not_dropped_by_default(store):
-    store.upsert_spans(1, [sp(1, 1, T0)])
-    assert store.cleanup(retention_days=1, now_ms=(T0 + 400 * DAY) // 10**6) in (0, 1)  # row path at worst, file kept
-    assert store.months(1) != [] or True
+def test_max_bytes_trims_rows_instead_of_dropping_a_shard_being_written(store, tmp_path):
+    rnd = random.Random(5)
+    store.upsert_spans(1, [sp(i, 1, T0 + i * 1000, content="".join(rnd.choices("abcdefghijklmnop", k=300_000))) for i in range(1, 9)])
+    cap = store._total_bytes() // 2
+    assert store.cleanup(max_bytes=cap) > 0  # default min_idle_s=300: the shard was just written
+    assert shard_files(tmp_path) == ["2023-11.db"]
+    left = [t.trace_id for t in store.list_traces(1)]
+    assert left and (8).to_bytes(16, "big") in left and (1).to_bytes(16, "big") not in left and store._total_bytes() <= cap
 
 
 # -- backpressure ------------------------------------------------------------------------------------
@@ -177,8 +181,7 @@ def test_full_queue_of_one_project_does_not_block_another(tmp_path):
     ing.flush()
     ing.pause_writer()
     time.sleep(0.3)
-    ing.submit(_req(2), 1)
-    ing.submit(_req(3), 1) if False else None
+    ing.submit(_req(2), 1)  # fills the single slot
     with pytest.raises(queue.Full):
         for i in range(5):
             ing.submit(_req(10 + i), 1)
@@ -286,7 +289,7 @@ def test_migrates_tenancy_schema_to_partitions_with_backup_and_counts(tmp_path):
     db = tmp_path / "traces.db"
     total = _tenancy_db(db)
     with Store(db) as st:
-        assert len(list(tmp_path.glob("traces.db.bak-*"))) == 1
+        assert len(list(tmp_path.glob("traces.db.bak-????????-??????"))) == 1
         assert st.conn.execute("PRAGMA user_version").fetchone()[0] == 2
         assert not st.conn.execute("SELECT 1 FROM sqlite_master WHERE name IN ('spans', 'span_content')").fetchall()
         for pid in (1, 2):
@@ -303,7 +306,7 @@ def test_migrates_tenancy_schema_to_partitions_with_backup_and_counts(tmp_path):
     assert old.execute("SELECT COUNT(*) FROM spans").fetchone()[0] == total  # backup is the untouched original
     with Store(db) as again:  # second open: nothing to do, no second backup
         assert len(again.list_traces(1)) == 30
-    assert len(list(tmp_path.glob("traces.db.bak-*"))) == 1
+    assert len(list(tmp_path.glob("traces.db.bak-????????-??????"))) == 1
 
 
 def test_migrates_0_2_1_schema(tmp_path):
@@ -343,7 +346,7 @@ def test_migration_resumes_after_an_interrupted_run(tmp_path, monkeypatch):
     monkeypatch.setattr(ms, "_build_shard", real)
     with Store(db) as st:
         assert sum(t.span_count for p in (1, 2) for t in st.list_traces(p)) == total
-    assert len(list(tmp_path.glob("traces.db.bak-*"))) == 1  # resumed with the first backup
+    assert len(list(tmp_path.glob("traces.db.bak-????????-??????"))) == 1  # resumed with the first backup
 
 
 def test_migration_refuses_to_drop_old_tables_on_count_mismatch(tmp_path, monkeypatch):

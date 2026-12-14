@@ -61,3 +61,16 @@ def token_create(db_path: str, project: str, read: bool, name: str) -> str:
         return token  # stdout is just the token, so it can be captured in a script
     finally:
         acc.close()
+
+
+def project_retention(db_path: str, project: str, days: int | None, error_days: int | None) -> str:
+    """Per-project retention overrides (stored in the catalog); omitted values fall back to RETENTION_DAYS / RETENTION_ERROR_DAYS."""
+    acc = Accounts(db_path)
+    try:
+        p = _project(acc, project)
+        if days is not None and days < 1 or error_days is not None and error_days < 1:
+            raise Conflict("days must be at least 1")
+        acc._store.set_project_retention(p["id"], days, error_days)
+        return f"project {project}: retention {days if days is not None else 'default'} days, errors {error_days if error_days is not None else 'default'} days"
+    finally:
+        acc.close()

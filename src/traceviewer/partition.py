@@ -1,0 +1,251 @@
+"""Span-data shards: one SQLite file per project per UTC month, plus the connection pool around them.
+
+Layout: ``<data dir>/spans/<project_id>/<YYYY-MM>.db``. Every shard holds the same tables for one project,
+so there is no project_id column: the path is the tenancy boundary. Retention drops whole files.
+
+Write connections are cached (one per shard, used under that shard's lock). Read connections are
+read-only (``query_only``), cached per thread, and never touch the write lock, so dashboards and exports
+cannot block the writer (WAL gives readers a snapshot).
+"""
+
+from __future__ import annotations
+
+import os
+import sqlite3
+import threading
+import time
+from collections import OrderedDict
+from datetime import datetime, timezone
+from pathlib import Path
+
+from . import rollup
+
+SHARD_VERSION = 1
+MAX_WRITERS_OPEN = 64  # LRU cap on cached write connections (file descriptors)
+MAX_READERS_PER_THREAD = 12
+
+SCHEMA = """
+CREATE TABLE IF NOT EXISTS spans (
+    trace_id BLOB NOT NULL,
+    span_id BLOB NOT NULL,
+    parent_span_id BLOB,
+    name TEXT,
+    kind INTEGER,
+    start_ns INTEGER,
+    end_ns INTEGER,
+    status INTEGER,
+    service_name TEXT,
+    scope_name TEXT,
+    session_id TEXT,
+    semantic_kind TEXT,
+    operation_name TEXT,
+    model TEXT,
+    tokens_in INTEGER,
+    tokens_out INTEGER,
+    cost REAL,
+    error INTEGER,
+    attributes TEXT,
+    resource TEXT,
+    received_at INTEGER,
+    PRIMARY KEY (trace_id, span_id)
+) WITHOUT ROWID;
+CREATE INDEX IF NOT EXISTS idx_spans_service ON spans (service_name, start_ns);
+CREATE TABLE IF NOT EXISTS span_content (
+    id INTEGER PRIMARY KEY,
+    trace_id BLOB NOT NULL,
+    span_id BLOB NOT NULL,
+    content,
+    content_bytes INTEGER
+);
+CREATE UNIQUE INDEX IF NOT EXISTS ux_content ON span_content (trace_id, span_id);
+CREATE TABLE IF NOT EXISTS trace_summary (
+    trace_id BLOB PRIMARY KEY,
+    root_name TEXT,
+    service_name TEXT,
+    session_id TEXT,
+    root_semantic_kind TEXT,
+    start_ns INTEGER,
+    end_ns INTEGER,
+    duration_ns INTEGER,
+    span_count INTEGER NOT NULL,
+    error_count INTEGER NOT NULL,
+    tokens_in INTEGER,
+    tokens_out INTEGER,
+    cost REAL,
+    is_agent INTEGER NOT NULL DEFAULT 0
+) WITHOUT ROWID;
+CREATE INDEX IF NOT EXISTS idx_ts_start ON trace_summary (start_ns DESC, trace_id);
+CREATE INDEX IF NOT EXISTS idx_ts_service ON trace_summary (service_name, start_ns DESC, trace_id);
+CREATE INDEX IF NOT EXISTS idx_ts_errors ON trace_summary (start_ns DESC, trace_id) WHERE error_count > 0;
+CREATE INDEX IF NOT EXISTS idx_ts_agent ON trace_summary (start_ns DESC, trace_id) WHERE is_agent = 1;
+CREATE INDEX IF NOT EXISTS idx_ts_session ON trace_summary (session_id) WHERE session_id IS NOT NULL;
+CREATE VIEW IF NOT EXISTS session_summary AS
+SELECT session_id, COUNT(*) AS trace_count, SUM(span_count) AS span_count, MIN(start_ns) AS start_ns,
+       MAX(end_ns) AS end_ns, SUM(error_count) AS error_count
+FROM trace_summary WHERE session_id IS NOT NULL GROUP BY session_id;
+""" + rollup.DDL
+
+
+def month_of_ns(ns: int) -> str:
+    t = time.gmtime(ns // 10**9)
+    return f"{t.tm_year:04d}-{t.tm_mon:02d}"
+
+
+def month_bounds_ns(month: str) -> tuple[int, int]:
+    """[start, end) of a UTC month in unix nanoseconds."""
+    y, m = int(month[:4]), int(month[5:7])
+    lo = datetime(y, m, 1, tzinfo=timezone.utc)
+    hi = datetime(y + (m == 12), m % 12 + 1, 1, tzinfo=timezone.utc)
+    return int(lo.timestamp()) * 10**9, int(hi.timestamp()) * 10**9
+
+
+def add_months(month: str, n: int) -> str:
+    i = int(month[:4]) * 12 + int(month[5:7]) - 1 + n
+    return f"{i // 12:04d}-{i % 12 + 1:02d}"
+
+
+def valid_month(month: str) -> bool:
+    return len(month) == 7 and month[4] == "-" and month[:4].isdigit() and month[5:].isdigit() and 1 <= int(month[5:]) <= 12
+
+
+def _configure(conn: sqlite3.Connection, writer: bool) -> None:
+    conn.row_factory = sqlite3.Row
+    conn.execute("PRAGMA busy_timeout=5000")
+    conn.execute("PRAGMA temp_store=MEMORY")
+    conn.execute("PRAGMA mmap_size=268435456")
+    if writer:
+        conn.execute("PRAGMA journal_mode=WAL")
+        conn.execute("PRAGMA synchronous=NORMAL")  # WAL + NORMAL: survives an app crash; a power cut may lose the last commits
+        conn.execute("PRAGMA cache_size=-32768")
+        conn.execute("PRAGMA wal_autocheckpoint=8000")
+    else:
+        conn.execute("PRAGMA cache_size=-8192")
+        conn.execute("PRAGMA query_only=ON")
+
+
+def open_writer(path: str) -> sqlite3.Connection:
+    """A configured write connection to a shard file, creating the file and its schema if needed."""
+    Path(path).parent.mkdir(parents=True, exist_ok=True)
+    conn = sqlite3.connect(path, timeout=5.0, isolation_level=None, check_same_thread=False)
+    _configure(conn, True)
+    if conn.execute("PRAGMA user_version").fetchone()[0] < SHARD_VERSION:
+        conn.execute("BEGIN IMMEDIATE")
+        for stmt in _statements(SCHEMA):
+            conn.execute(stmt)
+        conn.execute(f"PRAGMA user_version = {SHARD_VERSION}")
+        conn.execute("COMMIT")
+    return conn
+
+
+class ShardPool:
+    """Process-wide: every Store in this process shares the same connections, so a drop reaches them all."""
+
+    def __init__(self) -> None:
+        self._lock = threading.RLock()
+        self._wlocks: dict[str, threading.RLock] = {}
+        self._writers: OrderedDict[str, sqlite3.Connection] = OrderedDict()
+        self._inodes: dict[str, int] = {}
+        self._tl = threading.local()
+        self._gen = 0  # bumped by drop/close so cached readers reopen
+
+    def wlock(self, path: str) -> threading.RLock:
+        with self._lock:
+            return self._wlocks.setdefault(path, threading.RLock())
+
+    def writer(self, path: str) -> sqlite3.Connection:
+        """Caller holds ``wlock(path)``. Creates the file and schema on first use."""
+        with self._lock:
+            conn = self._writers.get(path)
+            if conn is not None:
+                ino = self._inodes.get(path)
+                try:
+                    same = os.stat(path).st_ino == ino
+                except OSError:
+                    same = False
+                if same:  # the file may have been dropped by a retention run in another process: then start a fresh shard
+                    self._writers.move_to_end(path)
+                    return conn
+                self._writers.pop(path).close()
+            self._evict()
+        conn = open_writer(path)
+        with self._lock:
+            self._writers[path] = conn
+            self._inodes[path] = os.stat(path).st_ino
+        return conn
+
+    def _evict(self) -> None:
+        while len(self._writers) >= MAX_WRITERS_OPEN:
+            for p in list(self._writers):
+                lk = self._wlocks.setdefault(p, threading.RLock())
+                if lk.acquire(blocking=False):
+                    try:
+                        self._writers.pop(p).close()
+                    finally:
+                        lk.release()
+                    break
+            else:
+                return
+
+    def reader(self, path: str) -> sqlite3.Connection | None:
+        """Read-only connection for this thread, or None when the shard file does not exist."""
+        try:
+            ino = os.stat(path).st_ino
+        except OSError:
+            return None
+        cache: OrderedDict = self._tl.__dict__.setdefault("c", OrderedDict())
+        hit = cache.get(path)
+        if hit is not None and hit[0] == ino and hit[2] == self._gen:
+            cache.move_to_end(path)
+            return hit[1]
+        if hit is not None:
+            hit[1].close()
+        try:
+            conn = sqlite3.connect(f"file:{path}?mode=ro", uri=True, timeout=5.0, isolation_level=None, check_same_thread=False)
+            _configure(conn, False)
+            if conn.execute("PRAGMA user_version").fetchone()[0] < SHARD_VERSION:  # created, schema not committed yet
+                conn.close()
+                return None
+        except sqlite3.Error:
+            return None
+        cache[path] = (ino, conn, self._gen)
+        while len(cache) > MAX_READERS_PER_THREAD:
+            cache.popitem(last=False)[1][1].close()
+        return conn
+
+    def drop(self, path: str) -> int:
+        """Delete a shard (and its WAL/SHM) under its write lock; returns bytes freed."""
+        with self.wlock(path):
+            with self._lock:
+                conn = self._writers.pop(path, None)
+                self._gen += 1
+            if conn is not None:
+                conn.close()
+            freed = 0
+            for suffix in ("", "-wal", "-shm"):
+                try:
+                    freed += os.stat(path + suffix).st_size
+                    os.remove(path + suffix)
+                except OSError:
+                    pass
+            return freed
+
+    def close_under(self, directory: str) -> None:
+        prefix = str(directory).rstrip(os.sep) + os.sep
+        with self._lock:
+            for p in [p for p in self._writers if p.startswith(prefix)]:
+                with self.wlock(p):
+                    self._writers.pop(p).close()
+            self._gen += 1
+
+
+def _statements(script: str) -> list[str]:
+    out, buf = [], ""
+    for line in script.splitlines(keepends=True):
+        buf += line
+        if sqlite3.complete_statement(buf):
+            out.append(buf)
+            buf = ""
+    return out
+
+
+POOL = ShardPool()

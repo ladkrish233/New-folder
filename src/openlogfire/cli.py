@@ -25,6 +25,8 @@ def _tenancy(cmd: str, args) -> int:
     try:
         if cmd == "admin":
             print(admin_cli.admin_create(db, args.email, args.org))
+        elif cmd == "project" and args.sub == "retention":
+            print(admin_cli.project_retention(db, args.project, args.days, args.error_days))
         elif cmd == "project":
             print(admin_cli.project_create(db, args.org, args.name))
         else:
@@ -48,11 +50,18 @@ def main(argv: Sequence[str] | None = None) -> int:
     pc = pj.add_parser("create", help="create a project in an organization")
     pc.add_argument("name")
     pc.add_argument("--org", default="local", help="organization slug (default: local)")
+    pr = pj.add_parser("retention", help="keep a project's data for N days (errors for M days)")
+    pr.add_argument("project", help="<org-slug>/<project-slug>")
+    pr.add_argument("--days", type=int)
+    pr.add_argument("--error-days", type=int, help="keep error traces at least this long (>= --days)")
     tk = sub.add_parser("token", help="API tokens").add_subparsers(dest="sub", required=True)
     tc = tk.add_parser("create", help="print a new write (default) or read token")
     tc.add_argument("--project", required=True, help="<org-slug>/<project-slug>")
     tc.add_argument("--read", action="store_true", help="read token instead of write token")
     tc.add_argument("--name", default="", help="label shown in the token list")
+    mg = sub.add_parser("migrate-storage", help="move a single-file database onto per-project monthly partitions (also automatic on first start)")
+    mg.add_argument("--delete-backup", action="store_true", help="remove traces.db.bak-* once counts are verified")
+    sub.add_parser("rebuild-rollups", help="recompute the hourly metric rollups from span data")
     sub.add_parser("status", help="show the background viewer")
     sub.add_parser("stop", help="stop the background viewer (the database is kept)")
     sub.add_parser("open", help="open the background viewer in a browser")
@@ -60,6 +69,12 @@ def main(argv: Sequence[str] | None = None) -> int:
     cmd = args.command
     if cmd in ("admin", "project", "token"):
         return _tenancy(cmd, args)
+
+    if cmd in ("migrate-storage", "rebuild-rollups"):
+        from traceviewer.__main__ import main as tv
+
+        os.environ.setdefault("DB_PATH", str(_viewer._dir() / "traces.db"))
+        return tv([cmd] + (["--delete-backup"] if getattr(args, "delete_backup", False) else []))
 
     if cmd == "serve":
         from traceviewer.__main__ import main as serve

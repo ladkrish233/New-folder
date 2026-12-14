@@ -1,27 +1,41 @@
-"""SQLite store: schema, idempotent span upsert, and read queries.
+"""The storage seam: a small catalog DB plus per-project, per-month span shards.
 
-Uses only the stdlib ``sqlite3`` module. One connection, WAL journal, and a
-``busy_timeout`` so a single writer plus concurrent readers behave predictably.
-Read summaries are SQL views because traces are never finalized.
+The catalog is the DB_PATH file: organizations, users, projects, tokens, sessions, invites, the partition
+registry and the jobs table. Span data lives in ``<data dir>/spans/<project_id>/<YYYY-MM>.db`` (see
+partition.py). ``Store`` is the SQLite-partitioned implementation of ``spanstore.SpanStore``.
+
+Routing: a trace lives in the shard of the month of its first-seen span; later spans of the same trace
+follow it (checked in the month and its two neighbours), so one trace is almost always one shard. Reads
+that cannot know the month (open a trace) look the trace up in the project's shards, newest first, and
+also read the neighbour of a hit, so even a trace split across a month boundary reads whole.
 """
 
 from __future__ import annotations
 
 import logging
+import os
+import shutil
 import sqlite3
+import threading
 import time
 import zlib
+from collections import OrderedDict
 from pathlib import Path
 
+from . import rollup
 from .agentrun import AGENT_KINDS, AGENT_OPS
 from .models import SessionSummary, Span, TraceFilter, TraceSummary
+from .normalizer import resolve_sessions
+from .partition import POOL, add_months, month_bounds_ns, month_of_ns, valid_month
 
 logger = logging.getLogger(__name__)
 
-SCHEMA_VERSION = 2  # PRAGMA user_version; bump + add a step in migrate() to change the schema
+SCHEMA_VERSION = 2  # catalog PRAGMA user_version: 1 = tenancy + spans in one file (0.2.x), 2 = catalog only + shards
 DEFAULT_ORG_ID = DEFAULT_PROJECT_ID = 1  # the implicit organization `local` / project `default`
+DAY_NS = 86_400 * 10**9
+IDLE_S = 300  # a shard written within this many seconds is not dropped by a separate process
 
-_TENANCY = """
+CATALOG = """
 CREATE TABLE IF NOT EXISTS organizations (
     id INTEGER PRIMARY KEY,
     name TEXT NOT NULL,
@@ -46,6 +60,8 @@ CREATE TABLE IF NOT EXISTS projects (
     name TEXT NOT NULL,
     slug TEXT NOT NULL,
     created_at INTEGER NOT NULL,
+    retention_days INTEGER,
+    retention_error_days INTEGER,
     UNIQUE (org_id, slug)
 );
 CREATE TABLE IF NOT EXISTS tokens (
@@ -77,252 +93,36 @@ CREATE TABLE IF NOT EXISTS invites (
 );
 CREATE INDEX IF NOT EXISTS idx_tokens_project ON tokens (project_id);
 CREATE INDEX IF NOT EXISTS idx_projects_org ON projects (org_id);
-"""
-
-_SPANS = """
-CREATE TABLE spans (
+CREATE TABLE IF NOT EXISTS partitions (
     project_id INTEGER NOT NULL,
-    trace_id BLOB NOT NULL,
-    span_id BLOB NOT NULL,
-    parent_span_id BLOB,
-    name TEXT,
-    kind INTEGER,
-    start_ns INTEGER,
-    end_ns INTEGER,
-    status INTEGER,
-    service_name TEXT,
-    scope_name TEXT,
-    session_id TEXT,
-    semantic_kind TEXT,
-    operation_name TEXT,
-    model TEXT,
-    tokens_in INTEGER,
-    tokens_out INTEGER,
-    cost REAL,
-    error INTEGER,
-    attributes TEXT,
-    resource TEXT,
-    received_at INTEGER,
-    PRIMARY KEY (project_id, trace_id, span_id)
+    month TEXT NOT NULL,
+    created_at INTEGER NOT NULL,
+    PRIMARY KEY (project_id, month)
 ) WITHOUT ROWID;
-
-CREATE TABLE span_content (
+CREATE TABLE IF NOT EXISTS jobs (
+    id TEXT PRIMARY KEY,
+    kind TEXT NOT NULL,
     project_id INTEGER NOT NULL,
-    trace_id BLOB NOT NULL,
-    span_id BLOB NOT NULL,
-    content TEXT,
-    content_bytes INTEGER,
-    PRIMARY KEY (project_id, trace_id, span_id)
-) WITHOUT ROWID;
+    status TEXT NOT NULL CHECK (status IN ('queued', 'running', 'done', 'error')),
+    params TEXT,
+    result_path TEXT,
+    result_name TEXT,
+    error TEXT,
+    progress INTEGER NOT NULL DEFAULT 0,
+    created_at INTEGER NOT NULL,
+    started_at INTEGER,
+    finished_at INTEGER
+);
+CREATE INDEX IF NOT EXISTS idx_jobs_project ON jobs (project_id, created_at);
+CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT) WITHOUT ROWID;
 """
-
-_INDEXES_VIEWS = """
-CREATE INDEX IF NOT EXISTS idx_spans_trace_start ON spans (project_id, trace_id, start_ns);
-CREATE INDEX IF NOT EXISTS idx_spans_session ON spans (project_id, session_id, start_ns)
-    WHERE session_id IS NOT NULL;
-CREATE INDEX IF NOT EXISTS idx_spans_start ON spans (project_id, start_ns);
-CREATE INDEX IF NOT EXISTS idx_spans_service ON spans (project_id, service_name, start_ns);
-CREATE INDEX IF NOT EXISTS idx_spans_received ON spans (received_at);
-
-CREATE TABLE IF NOT EXISTS trace_summary (
-    project_id INTEGER NOT NULL,
-    trace_id BLOB NOT NULL,
-    root_name TEXT,
-    service_name TEXT,
-    session_id TEXT,
-    root_semantic_kind TEXT,
-    start_ns INTEGER,
-    end_ns INTEGER,
-    duration_ns INTEGER,
-    span_count INTEGER NOT NULL,
-    error_count INTEGER NOT NULL,
-    tokens_in INTEGER,
-    tokens_out INTEGER,
-    cost REAL,
-    is_agent INTEGER NOT NULL DEFAULT 0,
-    PRIMARY KEY (project_id, trace_id)
-) WITHOUT ROWID;
-CREATE INDEX IF NOT EXISTS idx_ts_start ON trace_summary (project_id, start_ns DESC, trace_id);
-CREATE INDEX IF NOT EXISTS idx_ts_service ON trace_summary (project_id, service_name, start_ns DESC, trace_id);
-CREATE INDEX IF NOT EXISTS idx_ts_errors ON trace_summary (project_id, start_ns DESC, trace_id) WHERE error_count > 0;
-CREATE INDEX IF NOT EXISTS idx_ts_agent ON trace_summary (project_id, start_ns DESC, trace_id) WHERE is_agent = 1;
-CREATE INDEX IF NOT EXISTS idx_ts_session ON trace_summary (project_id, session_id) WHERE session_id IS NOT NULL;
-
-CREATE VIEW session_summary AS
-SELECT
-    project_id,
-    session_id,
-    COUNT(*) AS trace_count,
-    SUM(span_count) AS span_count,
-    MIN(start_ns) AS start_ns,
-    MAX(end_ns) AS end_ns,
-    SUM(error_count) AS error_count
-FROM trace_summary
-WHERE session_id IS NOT NULL
-GROUP BY project_id, session_id;
-"""
-
-_OLD_COLS = (
-    "trace_id, span_id, parent_span_id, name, kind, start_ns, end_ns, status, "
-    "service_name, scope_name, session_id, semantic_kind, operation_name, model, "
-    "tokens_in, tokens_out, cost, error, attributes, resource, received_at"
-)
-
-
-def _run(conn: sqlite3.Connection, script: str) -> None:
-    """Execute a multi-statement script statement by statement (executescript would COMMIT)."""
-    buf = ""
-    for line in script.splitlines(keepends=True):
-        buf += line
-        if sqlite3.complete_statement(buf):
-            conn.execute(buf)
-            buf = ""
-
-
-def _has_col(conn: sqlite3.Connection, table: str, col: str) -> bool:
-    return any(r[1] == col for r in conn.execute(f"PRAGMA table_info({table})"))
-
-
-def migrate(conn: sqlite3.Connection) -> None:
-    """Bring any database (new, 0.1 or 0.2.x) to SCHEMA_VERSION in one transaction, keeping spans.
-
-    Existing spans land in organization `local` / project `default`. BEGIN IMMEDIATE + a version
-    re-check inside makes concurrent first opens (viewer + ingest writer) safe.
-    """
-    if conn.execute("PRAGMA user_version").fetchone()[0] >= SCHEMA_VERSION:
-        return
-    conn.execute("BEGIN IMMEDIATE")
-    try:
-        if conn.execute("PRAGMA user_version").fetchone()[0] >= SCHEMA_VERSION:
-            conn.execute("COMMIT")
-            return
-        _run(conn, "DROP VIEW IF EXISTS trace_summary;\nDROP VIEW IF EXISTS session_summary;\n")
-        if _has_col(conn, "span_content", "span_id") and not _has_col(conn, "span_content", "trace_id"):
-            # shortcut: pre-0.1 span_id-only table cannot be re-keyed (no trace_id); content is dropped
-            conn.execute("DROP TABLE span_content")
-        _run(conn, _TENANCY)
-        now = int(time.time())
-        conn.execute("INSERT OR IGNORE INTO organizations (id, name, slug) VALUES (?, 'local', 'local')",
-                     (DEFAULT_ORG_ID,))
-        conn.execute("INSERT OR IGNORE INTO projects (id, org_id, name, slug, created_at) "
-                     "VALUES (?, ?, 'default', 'default', ?)", (DEFAULT_PROJECT_ID, DEFAULT_ORG_ID, now))
-        old_spans = _has_col(conn, "spans", "trace_id") and not _has_col(conn, "spans", "project_id")
-        old_content = _has_col(conn, "span_content", "trace_id") and not _has_col(conn, "span_content", "project_id")
-        if old_spans:
-            conn.execute("ALTER TABLE spans RENAME TO spans_old")
-        if old_content:
-            conn.execute("ALTER TABLE span_content RENAME TO span_content_old")
-        if old_spans or old_content or not _has_col(conn, "spans", "project_id"):
-            _run(conn, _SPANS)
-        if old_spans:
-            conn.execute(f"INSERT INTO spans (project_id, {_OLD_COLS}) "
-                         f"SELECT ?, {_OLD_COLS} FROM spans_old", (DEFAULT_PROJECT_ID,))
-            conn.execute("DROP TABLE spans_old")
-        if old_content:
-            conn.execute("INSERT INTO span_content (project_id, trace_id, span_id, content, content_bytes) "
-                         "SELECT ?, trace_id, span_id, content, content_bytes FROM span_content_old",
-                         (DEFAULT_PROJECT_ID,))
-            conn.execute("DROP TABLE span_content_old")
-        _run(conn, _INDEXES_VIEWS)
-        conn.execute(_BACKFILL_SUMMARY)  # empty table on every path that reaches here; spans never finalize
-        conn.execute(f"PRAGMA user_version = {SCHEMA_VERSION}")
-    except Exception:
-        conn.execute("ROLLBACK")
-        raise
-    conn.execute("COMMIT")
-
-
-_SPAN_COLUMNS = (
-    "trace_id, span_id, parent_span_id, name, kind, start_ns, end_ns, status, "
-    "service_name, scope_name, session_id, semantic_kind, operation_name, model, "
-    "tokens_in, tokens_out, cost, error, attributes, resource, received_at"
-)
-
-_UPSERT_SPAN = f"""
-INSERT INTO spans (project_id, {_SPAN_COLUMNS})
-VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-ON CONFLICT(project_id, trace_id, span_id) DO UPDATE SET
-    parent_span_id = excluded.parent_span_id,
-    name = excluded.name,
-    kind = excluded.kind,
-    start_ns = excluded.start_ns,
-    end_ns = excluded.end_ns,
-    status = excluded.status,
-    service_name = excluded.service_name,
-    scope_name = excluded.scope_name,
-    session_id = excluded.session_id,
-    semantic_kind = excluded.semantic_kind,
-    operation_name = excluded.operation_name,
-    model = excluded.model,
-    tokens_in = excluded.tokens_in,
-    tokens_out = excluded.tokens_out,
-    cost = excluded.cost,
-    error = excluded.error,
-    attributes = excluded.attributes,
-    resource = excluded.resource,
-    received_at = excluded.received_at
-"""
-
-_UPSERT_CONTENT = """
-INSERT INTO span_content (project_id, trace_id, span_id, content, content_bytes)
-VALUES (?, ?, ?, ?, ?)
-ON CONFLICT(project_id, trace_id, span_id) DO UPDATE SET
-    content = excluded.content,
-    content_bytes = excluded.content_bytes
-"""
-
-_TRACE_SUMMARY_COLUMNS = (
-    "trace_id, root_name, service_name, session_id, root_semantic_kind, "
-    "start_ns, end_ns, duration_ns, span_count, error_count, tokens_in, "
-    "tokens_out, cost"
-)
-
-
-def _agent_sql(alias: str) -> str:
-    """SQL twin of agentrun.is_agent_span (a test keeps them in step)."""
-    ops, kinds = ",".join(f"'{o}'" for o in AGENT_OPS), ",".join(f"'{k}'" for k in AGENT_KINDS)
-    return f"({alias}.operation_name IN ({ops}) OR {alias}.semantic_kind IN ({kinds}))"
-
-
-_AGG = (
-    "MIN(start_ns) AS start_ns, MAX(end_ns) AS end_ns, COUNT(*) AS span_count, "
-    "COALESCE(SUM(CASE WHEN error THEN 1 ELSE 0 END), 0) AS error_count, SUM(tokens_in) AS tokens_in, "
-    f"SUM(tokens_out) AS tokens_out, SUM(cost) AS cost, MAX(CASE WHEN {_agent_sql('spans')} THEN 1 ELSE 0 END) AS is_agent"
-)
-_SUMMARY_COLS = (
-    "project_id, trace_id, root_name, service_name, session_id, root_semantic_kind, start_ns, end_ns, "
-    "duration_ns, span_count, error_count, tokens_in, tokens_out, cost, is_agent"
-)
-_ROOT_PICK = (
-    "SELECT s.name, s.service_name, s.session_id, s.semantic_kind FROM spans s WHERE s.project_id = ? AND s.trace_id = ? "
-    "AND NOT EXISTS (SELECT 1 FROM spans p WHERE p.project_id = s.project_id AND p.trace_id = s.trace_id "
-    "AND p.span_id = s.parent_span_id) ORDER BY s.start_ns, s.span_id LIMIT 1"
-)
-# Recompute one trace's summary row from its spans (idempotent, so re-ingested spans never double count).
-_REFRESH_SUMMARY = (
-    f"INSERT OR REPLACE INTO trace_summary ({_SUMMARY_COLS}) "
-    f"SELECT ?, ?, r.name, r.service_name, r.session_id, r.semantic_kind, a.start_ns, a.end_ns, a.end_ns - a.start_ns, "
-    f"a.span_count, a.error_count, a.tokens_in, a.tokens_out, a.cost, a.is_agent "
-    f"FROM (SELECT {_AGG} FROM spans WHERE project_id = ? AND trace_id = ?) a LEFT JOIN ({_ROOT_PICK}) r"
-)
-_BACKFILL_SUMMARY = (
-    f"INSERT OR REPLACE INTO trace_summary ({_SUMMARY_COLS}) "
-    "SELECT a.project_id, a.trace_id, r.name, r.service_name, r.session_id, r.semantic_kind, a.start_ns, a.end_ns, "
-    "a.end_ns - a.start_ns, a.span_count, a.error_count, a.tokens_in, a.tokens_out, a.cost, a.is_agent FROM "
-    f"(SELECT project_id, trace_id, {_AGG} FROM spans GROUP BY project_id, trace_id) a "
-    "LEFT JOIN (SELECT project_id, trace_id, name, service_name, session_id, semantic_kind, ROW_NUMBER() OVER ("
-    "PARTITION BY project_id, trace_id ORDER BY start_ns, span_id) AS rn FROM spans s WHERE NOT EXISTS ("
-    "SELECT 1 FROM spans p WHERE p.project_id = s.project_id AND p.trace_id = s.trace_id AND p.span_id = s.parent_span_id)) r "
-    "ON r.project_id = a.project_id AND r.trace_id = a.trace_id AND r.rn = 1"
-)
-
 
 COMPRESS_MIN = 256  # below this the zlib header costs more than it saves
 ZLIB_LEVEL = 1
 
 
 def pack_content(text: str) -> str | bytes:
-    """New rows: zlib BLOB. Short text and every row written before compression stay TEXT; typeof() tells them apart."""
+    """New rows: zlib BLOB. Short text and rows written before compression stay TEXT; typeof() tells them apart."""
     raw = text.encode("utf-8")
     return zlib.compress(raw, ZLIB_LEVEL) if len(raw) >= COMPRESS_MIN else text
 
@@ -340,6 +140,45 @@ def unpack_content(value: str | bytes | None) -> str | None:
     return zlib.decompress(value).decode("utf-8") if isinstance(value, bytes) else value
 
 
+def _agent_sql(alias: str) -> str:
+    """SQL twin of agentrun.is_agent_span (a test keeps them in step)."""
+    ops, kinds = ",".join(f"'{o}'" for o in AGENT_OPS), ",".join(f"'{k}'" for k in AGENT_KINDS)
+    return f"({alias}.operation_name IN ({ops}) OR {alias}.semantic_kind IN ({kinds}))"
+
+
+_SPAN_COLUMNS = (
+    "trace_id, span_id, parent_span_id, name, kind, start_ns, end_ns, status, "
+    "service_name, scope_name, session_id, semantic_kind, operation_name, model, "
+    "tokens_in, tokens_out, cost, error, attributes, resource, received_at"
+)
+_UPSERT_SPAN = (
+    f"INSERT INTO spans ({_SPAN_COLUMNS}) VALUES ({', '.join('?' * 21)}) ON CONFLICT(trace_id, span_id) DO UPDATE SET "
+    + ", ".join(f"{c.strip()} = excluded.{c.strip()}" for c in _SPAN_COLUMNS.split(",")[2:])
+)
+_UPSERT_CONTENT = (
+    "INSERT INTO span_content (trace_id, span_id, content, content_bytes) VALUES (?, ?, ?, ?) "
+    "ON CONFLICT(trace_id, span_id) DO UPDATE SET content = excluded.content, content_bytes = excluded.content_bytes"
+)
+_TRACE_SUMMARY_COLUMNS = (
+    "trace_id, root_name, service_name, session_id, root_semantic_kind, "
+    "start_ns, end_ns, duration_ns, span_count, error_count, tokens_in, tokens_out, cost"
+)
+# Recompute one trace's summary row from its spans in the writer's transaction. Idempotent, so spans that
+# are re-sent (or change) never double count; cost is one indexed read of the trace's few spans.
+_REFRESH_SUMMARY = (
+    f"INSERT OR REPLACE INTO trace_summary ({_TRACE_SUMMARY_COLUMNS}, is_agent) "
+    "SELECT ?, r.name, r.service_name, r.session_id, r.semantic_kind, a.start_ns, a.end_ns, a.end_ns - a.start_ns, "
+    "a.span_count, a.error_count, a.tokens_in, a.tokens_out, a.cost, a.is_agent FROM ("
+    "SELECT MIN(start_ns) AS start_ns, MAX(end_ns) AS end_ns, COUNT(*) AS span_count, "
+    "COALESCE(SUM(CASE WHEN error THEN 1 ELSE 0 END), 0) AS error_count, SUM(tokens_in) AS tokens_in, "
+    f"SUM(tokens_out) AS tokens_out, SUM(cost) AS cost, MAX(CASE WHEN {_agent_sql('spans')} THEN 1 ELSE 0 END) AS is_agent "
+    "FROM spans WHERE trace_id = ?) a LEFT JOIN ("
+    "SELECT s.name, s.service_name, s.session_id, s.semantic_kind FROM spans s WHERE s.trace_id = ? AND NOT EXISTS ("
+    "SELECT 1 FROM spans p WHERE p.trace_id = s.trace_id AND p.span_id = s.parent_span_id) "
+    "ORDER BY s.start_ns, s.span_id LIMIT 1) r"
+)
+
+
 def _now_ms() -> int:
     return time.time_ns() // 1_000_000
 
@@ -347,97 +186,112 @@ def _now_ms() -> int:
 def _span_row(span: Span) -> tuple:
     error = None if span.error is None else int(bool(span.error))
     received_at = span.received_at if span.received_at is not None else _now_ms()
-    return (
-        span.trace_id,
-        span.span_id,
-        span.parent_span_id,
-        span.name,
-        span.kind,
-        span.start_ns,
-        span.end_ns,
-        span.status,
-        span.service_name,
-        span.scope_name,
-        span.session_id,
-        span.semantic_kind,
-        span.operation_name,
-        span.model,
-        span.tokens_in,
-        span.tokens_out,
-        span.cost,
-        error,
-        span.attributes,
-        span.resource,
-        received_at,
-    )
+    return (span.trace_id, span.span_id, span.parent_span_id, span.name, span.kind, span.start_ns, span.end_ns,
+            span.status, span.service_name, span.scope_name, span.session_id, span.semantic_kind, span.operation_name,
+            span.model, span.tokens_in, span.tokens_out, span.cost, error, span.attributes, span.resource, received_at)
 
 
 def _span_from_row(row: sqlite3.Row) -> Span:
     return Span(
-        trace_id=row["trace_id"],
-        span_id=row["span_id"],
-        parent_span_id=row["parent_span_id"],
-        name=row["name"],
-        kind=row["kind"],
-        start_ns=row["start_ns"],
-        end_ns=row["end_ns"],
-        status=row["status"],
-        service_name=row["service_name"],
-        scope_name=row["scope_name"],
-        session_id=row["session_id"],
-        semantic_kind=row["semantic_kind"],
-        operation_name=row["operation_name"],
-        model=row["model"],
-        tokens_in=row["tokens_in"],
-        tokens_out=row["tokens_out"],
-        cost=row["cost"],
-        error=None if row["error"] is None else bool(row["error"]),
-        attributes=row["attributes"],
-        resource=row["resource"],
-        received_at=row["received_at"],
+        trace_id=row["trace_id"], span_id=row["span_id"], parent_span_id=row["parent_span_id"], name=row["name"],
+        kind=row["kind"], start_ns=row["start_ns"], end_ns=row["end_ns"], status=row["status"],
+        service_name=row["service_name"], scope_name=row["scope_name"], session_id=row["session_id"],
+        semantic_kind=row["semantic_kind"], operation_name=row["operation_name"], model=row["model"],
+        tokens_in=row["tokens_in"], tokens_out=row["tokens_out"], cost=row["cost"],
+        error=None if row["error"] is None else bool(row["error"]), attributes=row["attributes"],
+        resource=row["resource"], received_at=row["received_at"],
     )
 
 
 def _trace_summary_from_row(row: sqlite3.Row) -> TraceSummary:
-    return TraceSummary(
-        trace_id=row["trace_id"],
-        root_name=row["root_name"],
-        service_name=row["service_name"],
-        session_id=row["session_id"],
-        root_semantic_kind=row["root_semantic_kind"],
-        start_ns=row["start_ns"],
-        end_ns=row["end_ns"],
-        duration_ns=row["duration_ns"],
-        span_count=row["span_count"],
-        error_count=row["error_count"],
-        tokens_in=row["tokens_in"],
-        tokens_out=row["tokens_out"],
-        cost=row["cost"],
-    )
+    return TraceSummary(**{k: row[k] for k in TraceSummary.__slots__})
+
+
+def _add(a, b):
+    return None if a is None and b is None else (a or 0) + (b or 0)
+
+
+def _merge_summaries(rows: list[TraceSummary]) -> list[TraceSummary]:
+    """A trace split over two shards (month boundary) shows once, with the parts added up."""
+    seen: dict[bytes, TraceSummary] = {}
+    for t in rows:
+        o = seen.get(t.trace_id)
+        if o is None:
+            seen[t.trace_id] = t
+            continue
+        first, other = (t, o) if (t.start_ns or 0) < (o.start_ns or 0) else (o, t)
+        starts = [x for x in (t.start_ns, o.start_ns) if x is not None]
+        ends = [x for x in (t.end_ns, o.end_ns) if x is not None]
+        st, en = (min(starts) if starts else None), (max(ends) if ends else None)
+        seen[t.trace_id] = TraceSummary(
+            trace_id=t.trace_id, root_name=first.root_name or other.root_name,
+            service_name=first.service_name or other.service_name, session_id=first.session_id or other.session_id,
+            root_semantic_kind=first.root_semantic_kind or other.root_semantic_kind, start_ns=st, end_ns=en,
+            duration_ns=None if st is None or en is None else en - st, span_count=t.span_count + o.span_count,
+            error_count=t.error_count + o.error_count, tokens_in=_add(t.tokens_in, o.tokens_in),
+            tokens_out=_add(t.tokens_out, o.tokens_out), cost=_add(t.cost, o.cost))
+    return list(seen.values())
+
+
+def _sort_key(t: TraceSummary):
+    return (-(t.start_ns if t.start_ns is not None else -1), t.trace_id)
+
+
+class _Hints:
+    """Small LRU: (project, trace) -> month, so routing and reads skip the shard probes for hot traces."""
+
+    def __init__(self, cap: int = 100_000):
+        self._d: OrderedDict[tuple[int, bytes], str] = OrderedDict()
+        self._cap, self._lock = cap, threading.Lock()
+
+    def get(self, key):
+        with self._lock:
+            m = self._d.get(key)
+            if m is not None:
+                self._d.move_to_end(key)
+            return m
+
+    def put(self, key, month: str) -> None:
+        with self._lock:
+            self._d[key] = month
+            self._d.move_to_end(key)
+            while len(self._d) > self._cap:
+                self._d.popitem(last=False)
+
+    def forget(self, project_id: int, month: str) -> None:
+        with self._lock:
+            for k in [k for k, v in self._d.items() if k[0] == project_id and v == month]:
+                del self._d[k]
 
 
 class Store:
-    """Owns a single SQLite connection and exposes the storage seam."""
+    """Catalog connection(s) plus the SpanStore operations over the shards."""
 
-    def __init__(self, db_path: str | Path):
+    def __init__(self, db_path: str | Path, delete_backup: bool = False):
         self.db_path = str(db_path)
+        p = Path(self.db_path)
+        self.data_dir = p.parent if str(p.parent) else Path(".")
+        # default name `traces.db` -> <dir>/spans (the documented layout); another name gets its own folder
+        self.spans_dir = self.data_dir / ("spans" if p.stem == "traces" else f"spans-{p.stem}")
         self._conn = self._connect()
-        migrate(self._conn)
+        self._reg = self._connect()  # private connection for registry/jobs (the public one belongs to Accounts)
+        self._reg_lock = threading.RLock()
+        self._hints = _Hints()
+        from .migrate_storage import ensure_layout  # late: it imports this module
 
+        self.migration = ensure_layout(self, delete_backup)  # result dict when this open migrated a legacy file
+        self._reconcile()
+
+    # -- catalog ---------------------------------------------------------------------------------
     def _connect(self) -> sqlite3.Connection:
-        parent = Path(self.db_path).parent
-        if str(parent):
-            parent.mkdir(parents=True, exist_ok=True)
-        conn = sqlite3.connect(self.db_path, timeout=5.0, isolation_level=None,
-                               check_same_thread=False)  # FastAPI threadpool reads
+        self.data_dir.mkdir(parents=True, exist_ok=True)
+        conn = sqlite3.connect(self.db_path, timeout=5.0, isolation_level=None, check_same_thread=False)  # FastAPI threadpool reads
         conn.row_factory = sqlite3.Row
         conn.execute("PRAGMA journal_mode=WAL")
-        conn.execute("PRAGMA synchronous=NORMAL")  # WAL + NORMAL: durable across app crashes; a power cut may lose the last commits
+        conn.execute("PRAGMA synchronous=NORMAL")
         conn.execute("PRAGMA busy_timeout=5000")
-        conn.execute("PRAGMA cache_size=-65536")  # 64 MiB page cache per connection
-        conn.execute("PRAGMA mmap_size=268435456")  # reads served from the OS page cache via mmap
+        conn.execute("PRAGMA cache_size=-16384")
         conn.execute("PRAGMA temp_store=MEMORY")
-        conn.execute("PRAGMA wal_autocheckpoint=8000")  # ~32 MiB WAL: fewer checkpoints under blob-heavy ingest
         return conn
 
     @property
@@ -448,7 +302,9 @@ class Store:
         return self._conn.execute("PRAGMA journal_mode").fetchone()[0]
 
     def close(self) -> None:
+        POOL.close_under(str(self.spans_dir))
         self._conn.close()
+        self._reg.close()
 
     def __enter__(self) -> Store:
         return self
@@ -456,69 +312,218 @@ class Store:
     def __exit__(self, *exc) -> None:
         self.close()
 
+    def catalog(self):
+        """Lock + private catalog connection for registry/jobs code: ``with store.catalog() as c: c.execute(...)``."""
+        store = self
+
+        class _Ctx:
+            def __enter__(self_):
+                store._reg_lock.acquire()
+                return store._reg
+
+            def __exit__(self_, *exc):
+                store._reg_lock.release()
+
+        return _Ctx()
+
+    # -- registry --------------------------------------------------------------------------------
+    def path_of(self, project_id: int, month: str) -> str:
+        if not valid_month(month):
+            raise ValueError(f"bad month {month!r}")
+        return str(self.spans_dir / str(int(project_id)) / f"{month}.db")
+
+    def months(self, project_id: int) -> list[str]:
+        """Months that have a shard for this project, newest first."""
+        with self.catalog() as c:
+            return [r[0] for r in c.execute("SELECT month FROM partitions WHERE project_id = ? ORDER BY month DESC", (project_id,))]
+
+    def _register(self, project_id: int, month: str) -> None:
+        with self.catalog() as c:
+            c.execute("INSERT OR IGNORE INTO partitions (project_id, month, created_at) VALUES (?, ?, ?)",
+                      (project_id, month, int(time.time())))
+
+    def _unregister(self, project_id: int, month: str) -> None:
+        with self.catalog() as c:
+            c.execute("DELETE FROM partitions WHERE project_id = ? AND month = ?", (project_id, month))
+
+    def _reconcile(self) -> None:
+        """Registry == files on disk: add shards found, forget shards whose file is gone (cheap: a directory listing)."""
+        found: set[tuple[int, str]] = set()
+        if self.spans_dir.is_dir():
+            for d in self.spans_dir.iterdir():
+                if d.is_dir() and d.name.isdigit():
+                    for f in d.glob("????-??.db"):
+                        if valid_month(f.stem):
+                            found.add((int(d.name), f.stem))
+        with self.catalog() as c:
+            have = {(r[0], r[1]) for r in c.execute("SELECT project_id, month FROM partitions")}
+            now = int(time.time())
+            c.execute("BEGIN IMMEDIATE")
+            c.executemany("INSERT OR IGNORE INTO partitions (project_id, month, created_at) VALUES (?, ?, ?)",
+                          [(p, m, now) for p, m in found - have])
+            c.executemany("DELETE FROM partitions WHERE project_id = ? AND month = ?", list(have - found))
+            c.execute("COMMIT")
+
+    def partitions(self, project_id: int | None = None) -> list[dict]:
+        """Registry rows with the current file size, newest month first."""
+        sql = "SELECT project_id, month FROM partitions " + ("WHERE project_id = ? " if project_id is not None else "")
+        with self.catalog() as c:
+            rows = c.execute(sql + "ORDER BY project_id, month DESC", (project_id,) if project_id is not None else ()).fetchall()
+        out = []
+        for r in rows:
+            path = self.path_of(r[0], r[1])
+            size = sum(os.path.getsize(path + s) for s in ("", "-wal") if os.path.exists(path + s))
+            out.append({"project_id": r[0], "month": r[1], "path": path, "bytes": size})
+        return out
+
+    def _shards_for_range(self, project_id: int, lo_ns: int | None, hi_ns: int | None) -> list[str]:
+        """Shard months that can hold traces starting in [lo, hi]: a trace sits in the month of its first-seen span,
+        which can be the month after its (late-arriving earliest) span, so the upper bound is one month wider."""
+        ms = self.months(project_id)
+        if lo_ns is not None:
+            ms = [m for m in ms if m >= month_of_ns(max(lo_ns, 0))]
+        if hi_ns is not None:
+            ms = [m for m in ms if m <= add_months(month_of_ns(max(hi_ns, 0)), 1)]
+        return ms
+
+    # -- routing + writing -----------------------------------------------------------------------
+    def _route(self, project_id: int, spans: list[Span]) -> dict[str, list[Span]]:
+        existing = set(self.months(project_id))
+        by_trace: dict[bytes, list[Span]] = {}
+        for s in spans:
+            by_trace.setdefault(s.trace_id, []).append(s)
+        out: dict[str, list[Span]] = {}
+        for tid, group in by_trace.items():
+            starts = [s.start_ns for s in group if s.start_ns is not None]
+            m = month_of_ns(min(starts) if starts else min((s.received_at if s.received_at is not None else _now_ms()) for s in group) * 10**6)
+            month = self._hints.get((project_id, tid))
+            if month is None or month not in existing:
+                month = m
+                for cand in (m, add_months(m, -1), add_months(m, 1)):
+                    if cand in existing and self._trace_in(project_id, cand, tid):
+                        month = cand
+                        break
+            self._hints.put((project_id, tid), month)
+            out.setdefault(month, []).extend(group)
+        return out
+
+    def _trace_in(self, project_id: int, month: str, trace_id: bytes) -> bool:
+        conn = POOL.reader(self.path_of(project_id, month))
+        return conn is not None and conn.execute("SELECT 1 FROM trace_summary WHERE trace_id = ?", (trace_id,)).fetchone() is not None
+
     def upsert_spans(self, project_id: int, spans: list[Span]) -> int:
-        """Write spans into one project; the same ids from another project stay separate rows."""
+        """Write spans into one project; the same ids from another project stay separate (different shard files)."""
+        return self.write_batch(project_id, spans)
+
+    def write_batch(self, project_id: int, spans: list[Span], resolve: bool = False) -> int:
+        """Route a batch to its month shards and write each in one transaction. ``resolve`` also settles
+        trace-level session ids against the spans already stored (the ingest path asks for it)."""
         if not spans:
             return 0
-        rows = [(project_id, *_span_row(span)) for span in spans]
-        content_rows = [
-            (project_id, span.trace_id, span.span_id, pack_span(span).content, span.content_size)
-            for span in spans
-            if span.content is not None
-        ]
-        self._conn.execute("BEGIN IMMEDIATE")
-        try:
-            self._conn.executemany(_UPSERT_SPAN, rows)
-            touched = {span.trace_id for span in spans}
-            self._conn.executemany(_REFRESH_SUMMARY, [(project_id, t, project_id, t, project_id, t) for t in touched])
-            if content_rows:
-                self._conn.executemany(_UPSERT_CONTENT, content_rows)
-        except Exception:
-            self._conn.execute("ROLLBACK")
-            raise
-        self._conn.execute("COMMIT")
-        return len(rows)
+        for month, group in self._route(project_id, spans).items():
+            self._write_shard(project_id, month, group, resolve)
+        return len(spans)
+
+    def _write_shard(self, project_id: int, month: str, spans: list[Span], resolve: bool) -> None:
+        path = self.path_of(project_id, month)
+        by_key: dict[tuple[bytes, bytes], Span] = {(s.trace_id, s.span_id): s for s in spans}  # last write wins
+        spans = list(by_key.values())
+        traces = {s.trace_id for s in spans}
+        with POOL.wlock(path):
+            created = not os.path.exists(path)
+            conn = POOL.writer(path)
+            conn.execute("BEGIN IMMEDIATE")
+            try:
+                old: dict[tuple[bytes, bytes], sqlite3.Row] = {}
+                for t in traces:
+                    for r in conn.execute(f"SELECT {_SPAN_COLUMNS} FROM spans WHERE trace_id = ?", (t,)):
+                        old[(t, r["span_id"])] = r
+                if resolve:
+                    stored = [_span_from_row(r) for k, r in old.items() if k not in by_key]
+                    for s in resolve_sessions(spans + stored):
+                        if (s.trace_id, s.span_id) not in by_key:
+                            conn.execute("UPDATE spans SET session_id = ? WHERE trace_id = ? AND span_id = ?",
+                                         (s.session_id, s.trace_id, s.span_id))
+                conn.executemany(_UPSERT_SPAN, [_span_row(s) for s in spans])
+                content = [(s.trace_id, s.span_id, pack_span(s).content, s.content_size) for s in spans if s.content is not None]
+                if content:
+                    conn.executemany(_UPSERT_CONTENT, content)
+                conn.executemany(_REFRESH_SUMMARY, [(t, t, t) for t in traces])
+                rollup.apply_delta(conn, (rollup.span_contribution(s) for s in spans),
+                                   (rollup.span_contribution(_span_from_row(old[k])) for k in by_key if k in old))
+            except BaseException:
+                conn.execute("ROLLBACK")
+                raise
+            conn.execute("COMMIT")
+        if created:
+            self._register(project_id, month)
+
+    # -- reads -----------------------------------------------------------------------------------
+    def _trace_months(self, project_id: int, trace_id: bytes) -> list[str]:
+        """Months whose shard holds spans of this trace: the hinted month first, else newest first until a hit,
+        plus the neighbour of a hit (a trace split across a month boundary)."""
+        ms = self.months(project_id)
+        hint = self._hints.get((project_id, trace_id))
+        order = ([hint] if hint in ms else []) + [m for m in ms if m != hint]
+        found: list[str] = []
+        for m in order:
+            if found and m not in (add_months(found[0], -1), add_months(found[0], 1)):
+                continue
+            if self._trace_in(project_id, m, trace_id):
+                found.append(m)
+                if len(found) == 1:
+                    self._hints.put((project_id, trace_id), m)
+        return sorted(found)
 
     def get_trace(self, project_id: int, trace_id: bytes) -> list[Span]:
-        rows = self._conn.execute(
-            f"SELECT {_SPAN_COLUMNS} FROM spans "
-            "WHERE project_id = ? AND trace_id = ? ORDER BY start_ns, span_id",
-            (project_id, trace_id),
-        ).fetchall()
-        return [_span_from_row(row) for row in rows]
+        out: list[Span] = []
+        for m in self._trace_months(project_id, trace_id):
+            conn = POOL.reader(self.path_of(project_id, m))
+            if conn is not None:
+                out += [_span_from_row(r) for r in conn.execute(f"SELECT {_SPAN_COLUMNS} FROM spans WHERE trace_id = ?", (trace_id,))]
+        return sorted(out, key=lambda s: (s.start_ns if s.start_ns is not None else -1, s.span_id))
 
     def service_spans(self, project_id: int, service: str | None, limit: int = 5000) -> list[Span]:
-        """Newest agent spans of one service (stats window); shortcut: capped, not time-bounded."""
-        rows = self._conn.execute(
-            f"SELECT {_SPAN_COLUMNS} FROM spans WHERE project_id = ? AND service_name IS ? AND {_agent_sql('spans')} "
-            "ORDER BY start_ns DESC LIMIT ?",
-            (project_id, service, limit)).fetchall()
-        return [_span_from_row(r) for r in rows]
+        """Newest agent spans of one service (stats window); newest shards first, stops at ``limit``."""
+        out: list[Span] = []
+        for m in self.months(project_id):
+            conn = POOL.reader(self.path_of(project_id, m))
+            if conn is None:
+                continue
+            rows = conn.execute(f"SELECT {_SPAN_COLUMNS} FROM spans WHERE service_name IS ? AND {_agent_sql('spans')} "
+                                "ORDER BY start_ns DESC LIMIT ?", (service, limit - len(out))).fetchall()
+            out += [_span_from_row(r) for r in rows]
+            if len(out) >= limit:
+                break
+        return out
+
+    def _content_row(self, project_id: int, trace_id: bytes, span_id: bytes, col: str):
+        for m in self._trace_months(project_id, trace_id):
+            conn = POOL.reader(self.path_of(project_id, m))
+            r = conn and conn.execute(f"SELECT {col} FROM span_content WHERE trace_id = ? AND span_id = ?", (trace_id, span_id)).fetchone()
+            if r:
+                return r[0]
+        return None
 
     def get_span_content(self, project_id: int, trace_id: bytes, span_id: bytes) -> str | None:
-        row = self._conn.execute(
-            "SELECT content FROM span_content WHERE project_id = ? AND trace_id = ? AND span_id = ?",
-            (project_id, trace_id, span_id),
-        ).fetchone()
-        return None if row is None else unpack_content(row["content"])
+        return unpack_content(self._content_row(project_id, trace_id, span_id, "content"))
 
     def get_span_content_size(self, project_id: int, trace_id: bytes, span_id: bytes) -> int | None:
-        row = self._conn.execute(
-            "SELECT content_bytes FROM span_content WHERE project_id = ? AND trace_id = ? AND span_id = ?",
-            (project_id, trace_id, span_id),
-        ).fetchone()
-        return None if row is None else row["content_bytes"]
+        return self._content_row(project_id, trace_id, span_id, "content_bytes")
 
     def get_trace_summary(self, project_id: int, trace_id: bytes) -> TraceSummary | None:
-        row = self._conn.execute(
-            f"SELECT {_TRACE_SUMMARY_COLUMNS} FROM trace_summary WHERE project_id = ? AND trace_id = ?",
-            (project_id, trace_id)
-        ).fetchone()
-        return None if row is None else _trace_summary_from_row(row)
+        parts = []
+        for m in self._trace_months(project_id, trace_id):
+            conn = POOL.reader(self.path_of(project_id, m))
+            r = conn and conn.execute(f"SELECT {_TRACE_SUMMARY_COLUMNS} FROM trace_summary WHERE trace_id = ?", (trace_id,)).fetchone()
+            if r:
+                parts.append(_trace_summary_from_row(r))
+        return _merge_summaries(parts)[0] if parts else None
 
-    def _trace_where(self, project_id: int, f: TraceFilter) -> tuple[str, list]:
-        clauses: list[str] = ["ts.project_id = ?"]
-        params: list[object] = [project_id]
+    @staticmethod
+    def _trace_where(f: TraceFilter) -> tuple[str, list]:
+        clauses: list[str] = ["1"]
+        params: list[object] = []
         if f.start_ns is not None:
             clauses.append("ts.start_ns >= ?")
             params.append(f.start_ns)
@@ -533,115 +538,244 @@ class Store:
         if f.error_only:
             clauses.append("ts.error_count > 0")
         if f.span_name_text:
-            clauses.append("EXISTS (SELECT 1 FROM spans s WHERE s.project_id = ts.project_id "
-                           "AND s.trace_id = ts.trace_id AND s.name LIKE ?)")
+            clauses.append("EXISTS (SELECT 1 FROM spans s WHERE s.trace_id = ts.trace_id AND s.name LIKE ?)")
             params.append(f"%{f.span_name_text}%")
         return " AND ".join(clauses), params
 
     def list_traces(self, project_id: int, trace_filter: TraceFilter | None = None, limit: int | None = None,
                     after: tuple[int, bytes] | None = None) -> list[TraceSummary]:
-        """Newest first. ``after`` = (start_ns, trace_id) of the last row seen: keyset pagination, no OFFSET."""
-        where, params = self._trace_where(project_id, trace_filter or TraceFilter())
+        """Newest first. ``after`` = (start_ns, trace_id) of the last row seen: keyset pagination, no OFFSET.
+        Walks shards newest first and stops as soon as ``limit`` rows are certain (no older shard can beat them)."""
+        f = trace_filter or TraceFilter()
+        where, params = self._trace_where(f)
         if after is not None:
             where += " AND (ts.start_ns < ? OR (ts.start_ns = ? AND ts.trace_id > ?))"
-            params += [after[0], after[0], after[1]]
+            params = params + [after[0], after[0], after[1]]
         sql = f"SELECT {_TRACE_SUMMARY_COLUMNS} FROM trace_summary ts WHERE {where} ORDER BY ts.start_ns DESC, ts.trace_id ASC"
         if limit is not None:
             sql += f" LIMIT {int(limit)}"
-        return [_trace_summary_from_row(row) for row in self._conn.execute(sql, params)]
+        rows: list[TraceSummary] = []
+        for m in self._shards_for_range(project_id, f.start_ns, f.end_ns):
+            if limit is not None and len(rows) >= limit:
+                kth = sorted(rows, key=_sort_key)[limit - 1].start_ns
+                if kth is not None and kth >= month_bounds_ns(m)[1]:  # every trace of this shard starts before its month ends
+                    break
+            conn = POOL.reader(self.path_of(project_id, m))
+            if conn is not None:
+                rows += [_trace_summary_from_row(r) for r in conn.execute(sql, params)]
+        rows = sorted(_merge_summaries(rows), key=_sort_key)
+        return rows if limit is None else rows[:limit]
 
     def count_traces(self, project_id: int, trace_filter: TraceFilter | None = None) -> int:
-        where, params = self._trace_where(project_id, trace_filter or TraceFilter())
-        return self._conn.execute(f"SELECT COUNT(*) FROM trace_summary ts WHERE {where}", params).fetchone()[0]
+        f = trace_filter or TraceFilter()
+        where, params = self._trace_where(f)
+        total = 0
+        for m in self._shards_for_range(project_id, f.start_ns, f.end_ns):
+            conn = POOL.reader(self.path_of(project_id, m))
+            if conn is not None:
+                total += conn.execute(f"SELECT COUNT(*) FROM trace_summary ts WHERE {where}", params).fetchone()[0]
+        return total  # shortcut: a boundary-split trace counts once per shard
 
-    def list_sessions(self, project_id: int) -> list[SessionSummary]:
-        rows = self._conn.execute(
-            "SELECT session_id, trace_count, span_count, start_ns, end_ns, "
-            "error_count FROM session_summary WHERE project_id = ? ORDER BY start_ns DESC",
-            (project_id,),
-        ).fetchall()
-        return [
-            SessionSummary(
-                session_id=row["session_id"],
-                trace_count=row["trace_count"],
-                span_count=row["span_count"],
-                start_ns=row["start_ns"],
-                end_ns=row["end_ns"],
-                error_count=row["error_count"],
-            )
-            for row in rows
-        ]
+    def list_sessions(self, project_id: int, limit: int | None = None) -> list[SessionSummary]:
+        """Newest sessions first. With ``limit``, only the newest shards that supply that many sessions are read
+        (a session that also reaches into an older shard then shows the newer part's counts)."""
+        acc: dict[str, SessionSummary] = {}
+        for m in self.months(project_id):
+            conn = POOL.reader(self.path_of(project_id, m))
+            if conn is None:
+                continue
+            for r in conn.execute("SELECT session_id, trace_count, span_count, start_ns, end_ns, error_count FROM session_summary"):
+                n = SessionSummary(*r)
+                a = acc.get(n.session_id)
+                if a is not None:
+                    starts = [x for x in (a.start_ns, n.start_ns) if x is not None]
+                    ends = [x for x in (a.end_ns, n.end_ns) if x is not None]
+                    n = SessionSummary(n.session_id, a.trace_count + n.trace_count, a.span_count + n.span_count,
+                                       min(starts) if starts else None, max(ends) if ends else None, a.error_count + n.error_count)
+                acc[n.session_id] = n
+            if limit is not None and len(acc) >= limit:
+                break
+        out = sorted(acc.values(), key=lambda s: -(s.start_ns if s.start_ns is not None else -1))
+        return out if limit is None else out[:limit]
 
     def get_session(self, project_id: int, session_id: str) -> list[TraceSummary]:
-        rows = self._conn.execute(
-            f"SELECT {_TRACE_SUMMARY_COLUMNS} FROM trace_summary ts "
-            "WHERE ts.project_id = ? AND ts.session_id = ? ORDER BY ts.start_ns ASC, ts.trace_id ASC",
-            (project_id, session_id),
-        ).fetchall()
-        return [_trace_summary_from_row(row) for row in rows]
+        rows: list[TraceSummary] = []
+        for m in self.months(project_id):
+            conn = POOL.reader(self.path_of(project_id, m))
+            if conn is not None:
+                rows += [_trace_summary_from_row(r) for r in conn.execute(
+                    f"SELECT {_TRACE_SUMMARY_COLUMNS} FROM trace_summary WHERE session_id = ?", (session_id,))]
+        return sorted(_merge_summaries(rows), key=lambda t: (t.start_ns if t.start_ns is not None else -1, t.trace_id))
 
-    def cleanup(
-        self,
-        retention_days: int | None = None,
-        max_bytes: int | None = None,
-        now_ms: int | None = None,
-    ) -> int:
-        """Apply retention; returns spans deleted. No limits set deletes nothing.
-        Retries a few times if another writer holds the lock."""
+    # -- rollups ---------------------------------------------------------------------------------
+    def metrics(self, project_id: int, lo_s: int, hi_s: int, group_by: tuple[str, ...] = (), interval_s: int = 3600) -> list[dict]:
+        """Rollup rows with lo_s <= hour < hi_s. Reads only the rollup tables of the shards that can hold those hours."""
+        acc: dict[tuple, list[float]] = {}
+        lo_m, hi_m = add_months(month_of_ns(max(lo_s, 0) * 10**9), -1), add_months(month_of_ns(max(hi_s, 0) * 10**9), 1)
+        for m in self.months(project_id):
+            if lo_m <= m <= hi_m:
+                conn = POOL.reader(self.path_of(project_id, m))
+                if conn is not None:
+                    rollup.merge(acc, rollup.query(conn, lo_s, hi_s, group_by, interval_s))
+        return rollup.render(acc, group_by)
+
+    def rebuild_rollups(self, project_id: int | None = None) -> int:
+        """Recompute rollup tables from span rows (all projects by default). Returns rollup rows written."""
+        n = 0
+        for p in self.partitions(project_id):
+            with POOL.wlock(p["path"]):
+                if os.path.exists(p["path"]):
+                    n += rollup.rebuild(POOL.writer(p["path"]))
+        return n
+
+    # -- retention -------------------------------------------------------------------------------
+    def set_project_retention(self, project_id: int, days: int | None, error_days: int | None = None) -> None:
+        with self.catalog() as c:
+            c.execute("UPDATE projects SET retention_days = ?, retention_error_days = ? WHERE id = ?", (days, error_days, project_id))
+
+    def drop_project_data(self, project_id: int) -> None:
+        """Remove every shard of a project (the project was deleted)."""
+        for p in self.partitions(project_id):
+            POOL.drop(p["path"])
+        shutil.rmtree(self.spans_dir / str(int(project_id)), ignore_errors=True)
+        with self.catalog() as c:
+            c.execute("DELETE FROM partitions WHERE project_id = ?", (project_id,))
+
+    def cleanup(self, retention_days: int | None = None, max_bytes: int | None = None, now_ms: int | None = None,
+                retention_error_days: int | None = None, min_idle_s: float = IDLE_S) -> int:
+        """Apply retention (see ``_cleanup``); retries a few times when another process holds the catalog lock."""
         for attempt in range(4):
             try:
-                return self._cleanup(retention_days, max_bytes, now_ms)
+                return self._cleanup(retention_days, max_bytes, now_ms, retention_error_days, min_idle_s)
             except sqlite3.OperationalError as e:
                 if "locked" not in str(e) or attempt == 3:
                     raise
                 time.sleep(0.5 * (attempt + 1))
         return 0  # unreachable
 
-    def _cleanup(self, retention_days, max_bytes, now_ms) -> int:
-        deleted = 0
-        if retention_days is not None:
-            cutoff = (now_ms if now_ms is not None else _now_ms()) - retention_days * 86_400_000
-            deleted += self._delete_oldest("received_at < ?", (cutoff,), None)
-        if max_bytes is not None:
-            # shortcut: size = used pages (excludes free pages), one span per step (slow for huge DBs, batch then); VACUUM at the end shrinks the file
-            while self._used_bytes() > max_bytes:
-                n = self._delete_oldest("1", (), 1)
-                if n == 0:
-                    break
-                deleted += n
-        if deleted:
-            try:  # space reclaim is best effort; the deletes already committed
-                self._conn.execute("VACUUM")
-                self._conn.execute("PRAGMA wal_checkpoint(TRUNCATE)")
-            except sqlite3.OperationalError:
-                logger.warning("cleanup: vacuum skipped (database busy)")
-        return deleted
+    def _cleanup(self, retention_days, max_bytes, now_ms, retention_error_days, min_idle_s) -> int:
+        """Apply retention; returns spans removed.
 
-    def _used_bytes(self) -> int:
-        q = lambda p: self._conn.execute(f"PRAGMA {p}").fetchone()[0]  # noqa: E731
+        A shard whose whole month is older than the cutoff is dropped as a file (fast, no row work). Row-level
+        deletes happen only for a month the cutoff falls inside, or when error traces outlive normal ones, and
+        run in short transactions (the writer is never locked for long). Per-project settings override the
+        arguments. ``max_bytes`` then drops the oldest shards not written for ``min_idle_s`` seconds (a shard
+        that is being written is trimmed row by row instead) until the total fits."""
+        now = (now_ms if now_ms is not None else _now_ms()) * 10**6
+        removed = 0
+        self._reconcile()
+        with self.catalog() as c:
+            projects = {r[0]: (r[1], r[2]) for r in c.execute("SELECT id, retention_days, retention_error_days FROM projects")}
+        for pid in {p["project_id"] for p in self.partitions()}:
+            days, err_days = projects.get(pid, (None, None))
+            days = days if days is not None else retention_days
+            err_days = err_days if err_days is not None else retention_error_days
+            if days is None:
+                continue
+            cut_n = now - days * DAY_NS
+            cut_e = now - max(err_days if err_days is not None else days, days) * DAY_NS
+            for m in sorted(self.months(pid)):
+                removed += self._retain_shard(pid, m, cut_n, cut_e, min_idle_s)
+        if max_bytes is not None:
+            removed += self._enforce_max_bytes(max_bytes, min_idle_s)
+        return removed
+
+    @staticmethod
+    def _idle(path: str, min_idle_s: float) -> bool:
+        newest = max((os.path.getmtime(path + s) for s in ("", "-wal") if os.path.exists(path + s)), default=0)
+        return time.time() - newest >= min_idle_s
+
+    def _shard_spans(self, path: str) -> int:
+        conn = POOL.reader(path)
+        return 0 if conn is None else (conn.execute("SELECT COALESCE(SUM(span_count), 0) FROM trace_summary").fetchone()[0] or 0)
+
+    def _drop_shard(self, pid: int, month: str) -> int:
+        path = self.path_of(pid, month)
+        n = self._shard_spans(path)
+        POOL.drop(path)
+        self._unregister(pid, month)
+        self._hints.forget(pid, month)
+        return n
+
+    def _retain_shard(self, pid: int, month: str, cut_n: int, cut_e: int, min_idle_s: float) -> int:
+        path = self.path_of(pid, month)
+        lo, hi = month_bounds_ns(month)
+        if lo >= cut_n:  # nothing in this month is past the normal cutoff
+            return 0
+        if hi <= cut_e:  # whole month past both cutoffs: drop the file
+            return self._drop_shard(pid, month)
+        return self._delete_rows(pid, month, "(error_count = 0 AND start_ns < ?) OR (error_count > 0 AND start_ns < ?)",
+                                 (cut_n, cut_e), vacuum=hi <= cut_n)
+
+    def _delete_rows(self, pid: int, month: str, where: str, params: tuple, vacuum: bool, chunk: int = 400,
+                     budget_bytes: int | None = None) -> int:
+        """Delete whole traces matching ``where``, oldest first, in short transactions; optionally VACUUM after."""
+        path = self.path_of(pid, month)
+        removed = 0
+        while os.path.exists(path):
+            with POOL.wlock(path):
+                conn = POOL.writer(path)
+                ids = [r[0] for r in conn.execute(
+                    f"SELECT trace_id FROM trace_summary WHERE {where} ORDER BY start_ns LIMIT {chunk}", params)]
+                if not ids:
+                    break
+                q = ",".join("?" * len(ids))
+                conn.execute("BEGIN IMMEDIATE")
+                try:
+                    removed += conn.execute(f"SELECT COALESCE(SUM(span_count), 0) FROM trace_summary WHERE trace_id IN ({q})",
+                                            ids).fetchone()[0]
+                    for t in ("span_content", "spans", "trace_summary"):
+                        conn.execute(f"DELETE FROM {t} WHERE trace_id IN ({q})", ids)
+                except BaseException:
+                    conn.execute("ROLLBACK")
+                    raise
+                conn.execute("COMMIT")
+                if budget_bytes is not None and self._used(conn) <= budget_bytes:
+                    break
+            time.sleep(0.005)  # let the ingest writer through between chunks
+        if removed and vacuum and os.path.exists(path):
+            with POOL.wlock(path):
+                try:
+                    c = POOL.writer(path)
+                    c.execute("VACUUM")
+                    c.execute("PRAGMA wal_checkpoint(TRUNCATE)")
+                except sqlite3.OperationalError:
+                    logger.warning("cleanup: vacuum of %s skipped (busy)", path)
+        return removed
+
+    @staticmethod
+    def _used(conn: sqlite3.Connection) -> int:
+        def q(p):
+            return conn.execute(f"PRAGMA {p}").fetchone()[0]
+
         return (q("page_count") - q("freelist_count")) * q("page_size")
 
-    def _delete_oldest(self, where: str, params: tuple, limit: int | None) -> int:
-        pick = (
-            f"SELECT project_id, trace_id, span_id FROM spans WHERE {where} "
-            f"ORDER BY start_ns, span_id{f' LIMIT {limit}' if limit else ''}"
-        )
-        self._conn.execute("BEGIN IMMEDIATE")
-        try:
-            touched = self._conn.execute(f"SELECT DISTINCT project_id, trace_id FROM ({pick})", params).fetchall()
-            self._conn.execute(
-                f"DELETE FROM span_content WHERE (project_id, trace_id, span_id) IN ({pick})", params
-            )
-            cur = self._conn.execute(
-                f"DELETE FROM spans WHERE (project_id, trace_id, span_id) IN ({pick})", params
-            )
-            for p, t in touched:  # summaries follow their spans: gone with the last span, recomputed otherwise
-                if self._conn.execute("SELECT 1 FROM spans WHERE project_id = ? AND trace_id = ? LIMIT 1", (p, t)).fetchone():
-                    self._conn.execute(_REFRESH_SUMMARY, (p, t, p, t, p, t))
-                else:
-                    self._conn.execute("DELETE FROM trace_summary WHERE project_id = ? AND trace_id = ?", (p, t))
-        except Exception:
-            self._conn.execute("ROLLBACK")
-            raise
-        self._conn.execute("COMMIT")
-        return cur.rowcount
+    def _total_bytes(self) -> int:
+        """Live bytes (file size minus free pages) of every shard plus the catalog."""
+        total = sum(os.path.getsize(self.db_path + s) for s in ("", "-wal") if os.path.exists(self.db_path + s))
+        for p in self.partitions():
+            conn = POOL.reader(p["path"])
+            total += self._used(conn) if conn is not None else p["bytes"]
+        return total
+
+    def _enforce_max_bytes(self, max_bytes: int, min_idle_s: float) -> int:
+        removed = 0
+        while self._total_bytes() > max_bytes:
+            parts = sorted(self.partitions(), key=lambda p: (p["month"], p["project_id"]))
+            if not parts:
+                break
+            victim = next((p for p in parts if self._idle(p["path"], min_idle_s)), None)
+            if victim is not None:
+                removed += self._drop_shard(victim["project_id"], victim["month"])
+                continue
+            # every shard is being written: trim the oldest traces of the oldest one, a few at a time, until it fits
+            p = parts[0]
+            conn = POOL.reader(p["path"])
+            n_traces = conn.execute("SELECT COUNT(*) FROM trace_summary").fetchone()[0] if conn is not None else 0
+            budget = max(self._used(conn) - (self._total_bytes() - max_bytes), 0) if conn is not None else 0
+            n = self._delete_rows(p["project_id"], p["month"], "1", (), vacuum=False,
+                                  chunk=max(1, min(200, n_traces // 20)), budget_bytes=budget)
+            removed += n
+            if n == 0:
+                break
+        return removed

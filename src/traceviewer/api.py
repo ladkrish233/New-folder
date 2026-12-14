@@ -2,7 +2,11 @@
 
 from __future__ import annotations
 
+import time
+from datetime import datetime, timezone
+
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
+from fastapi.responses import FileResponse
 from pydantic import BaseModel
 
 from .auth import Scope, resolve_scope
@@ -131,6 +135,18 @@ def _parse_cursor(c: str) -> tuple[int, bytes]:
         raise HTTPException(422, "invalid cursor") from None
 
 
+def _cursor(t: TraceSummary) -> str:
+    return f"{t.start_ns if t.start_ns is not None else 0}.{t.trace_id.hex()}"
+
+
+def _parse_cursor(c: str) -> tuple[int, bytes]:
+    try:
+        ns, tid = c.split(".")
+        return int(ns), bytes.fromhex(tid)
+    except ValueError:
+        raise HTTPException(422, "invalid cursor") from None
+
+
 @router.get("/traces", response_model=TracePage)
 def list_traces(
     store: Store = Depends(get_store),
@@ -141,19 +157,20 @@ def list_traces(
     error_only: bool = False,
     q: str | None = None,
     limit: int = Query(50, ge=1, le=500),
-    offset: int = Query(0, ge=0),
+    offset: int = Query(0, ge=0, le=10_000),
     cursor: str | None = None,
     count: bool = False,
 ) -> TracePage:
     f = TraceFilter(start_ns, end_ns, service, error_only, q)
     after = _parse_cursor(cursor) if cursor else None
-    # one extra row tells us whether another page exists, without counting
+    # one extra row says whether another page exists, so no COUNT is needed; offset is kept for old callers
     rows = store.list_traces(scope.project_id, f, limit + 1 + (0 if after else offset), after)
-    page = rows if after else rows[offset:]
+    page = (rows if after else rows[offset:])
     more = len(page) > limit
     page = page[:limit]
-    return TracePage(items=[TraceSummaryOut.of(t) for t in page], total=store.count_traces(scope.project_id, f) if count else None,
-                     limit=limit, offset=offset, next_cursor=_cursor(page[-1]) if more and page else None)
+    return TracePage(items=[TraceSummaryOut.of(t) for t in page], limit=limit, offset=offset,
+                     total=store.count_traces(scope.project_id, f) if count else None,
+                     next_cursor=_cursor(page[-1]) if more else None)
 
 
 @router.get("/traces/{trace_id}", response_model=TraceDetail)
@@ -179,15 +196,109 @@ def get_span_content(trace_id: str, span_id: str, store: Store = Depends(get_sto
 
 
 @router.get("/sessions", response_model=list[SessionOut])
-def list_sessions(store: Store = Depends(get_store), scope: Scope = Depends(resolve_scope)) -> list[SessionOut]:
-    return [SessionOut(**_fields(s)) for s in store.list_sessions(scope.project_id)]
+def list_sessions(store: Store = Depends(get_store), scope: Scope = Depends(resolve_scope),
+                  limit: int = Query(200, ge=1, le=2000)) -> list[SessionOut]:
+    return [SessionOut(**_fields(s)) for s in store.list_sessions(scope.project_id, limit)]
 
 
 @router.get("/sessions/{session_id}", response_model=SessionDetail)
 def get_session(session_id: str, store: Store = Depends(get_store), scope: Scope = Depends(resolve_scope)) -> SessionDetail:
     traces = store.get_session(scope.project_id, session_id)
-    summary = next((s for s in store.list_sessions(scope.project_id) if s.session_id == session_id), None)
-    if not traces or summary is None:
+    if not traces:
         raise HTTPException(404, "session not found")
+    starts, ends = [t.start_ns for t in traces if t.start_ns is not None], [t.end_ns for t in traces if t.end_ns is not None]
+    summary = SessionSummary(session_id, len(traces), sum(t.span_count for t in traces), min(starts, default=None),
+                             max(ends, default=None), sum(t.error_count for t in traces))
     return SessionDetail(session=SessionOut(**_fields(summary)),
                          traces=[TraceSummaryOut.of(t) for t in traces])
+
+
+# -- metrics: reads the hourly rollup tables only ---------------------------------------------------------
+_INTERVALS = {"hour": 3600, "day": 86400}
+MAX_POINTS = 2000
+
+
+def _when(v: str, name: str) -> int:
+    """Epoch seconds (ms/ns are detected by size) or an ISO-8601 timestamp -> epoch seconds."""
+    try:
+        n = float(v)
+        return int(n / 1e9 if n > 1e17 else n / 1e3 if n > 1e11 else n)
+    except ValueError:
+        pass
+    try:
+        d = datetime.fromisoformat(v.replace("Z", "+00:00"))
+        return int((d if d.tzinfo else d.replace(tzinfo=timezone.utc)).timestamp())
+    except ValueError:
+        raise HTTPException(422, f"{name}: use epoch seconds or ISO-8601") from None
+
+
+@router.get("/metrics")
+def metrics(store: Store = Depends(get_store), scope: Scope = Depends(resolve_scope),
+            from_: str | None = Query(None, alias="from"), to: str | None = None, group_by: str = "",
+            interval: str = "hour") -> dict:
+    from . import rollup
+
+    if interval not in _INTERVALS:
+        raise HTTPException(422, f"interval must be one of {', '.join(_INTERVALS)}")
+    groups = tuple(g for g in group_by.replace(" ", "").split(",") if g)
+    if any(g not in rollup.GROUPS for g in groups) or len(set(groups)) != len(groups):
+        raise HTTPException(422, f"group_by: any of {', '.join(rollup.GROUPS)}, comma separated")
+    hi = _when(to, "to") if to else int(time.time())
+    lo = _when(from_, "from") if from_ else hi - 86400
+    step = _INTERVALS[interval]
+    if lo >= hi or (hi - lo) / step > MAX_POINTS:
+        raise HTTPException(422, f"window must be positive and at most {MAX_POINTS} {interval}s")
+    return {"from": lo, "to": hi, "interval": interval, "group_by": list(groups),
+            "latency_edges_ms": list(rollup.LATENCY_EDGES_MS), "series": store.metrics(scope.project_id, lo, hi, groups, step)}
+
+
+# -- jobs: heavy reads run in the background; poll, then download ----------------------------------------
+def get_jobs(request: Request, store: Store = Depends(get_store)):
+    from .jobs import JobRunner
+
+    state = request.app.state
+    if getattr(state, "jobs", None) is None:
+        state.jobs = JobRunner(store, ttl_s=state.config.job_ttl_s)
+    return state.jobs
+
+
+@router.post("/jobs", status_code=202)
+async def create_job(request: Request, scope: Scope = Depends(resolve_scope), jobs=Depends(get_jobs)) -> dict:
+    from .jobs import BadJob
+
+    if request.headers.get("content-type", "").split(";")[0].strip().lower() != "application/json":
+        raise HTTPException(415, "send application/json")  # also keeps cross-site form posts out
+    try:
+        body = await request.json()
+    except ValueError:
+        raise HTTPException(400, "invalid JSON") from None
+    if not isinstance(body, dict) or not isinstance(body.get("kind"), str) or not isinstance(body.get("params", {}), dict):
+        raise HTTPException(422, 'body must be {"kind": "export_traces", "params": {...}}')
+    try:
+        return jobs.submit(body["kind"], scope.project_id, body.get("params", {}))
+    except BadJob as e:
+        raise HTTPException(429 if "too many" in str(e) else 422, str(e)) from None
+
+
+@router.get("/jobs")
+def list_jobs(scope: Scope = Depends(resolve_scope), jobs=Depends(get_jobs)) -> list[dict]:
+    return jobs.list(scope.project_id)
+
+
+@router.get("/jobs/{job_id}")
+def get_job(job_id: str, scope: Scope = Depends(resolve_scope), jobs=Depends(get_jobs)) -> dict:
+    j = jobs.get(scope.project_id, job_id)
+    if j is None:
+        raise HTTPException(404, "job not found")
+    return j
+
+
+@router.get("/jobs/{job_id}/result")
+def job_result(job_id: str, scope: Scope = Depends(resolve_scope), jobs=Depends(get_jobs)):
+    j = jobs.get(scope.project_id, job_id)
+    if j is None:
+        raise HTTPException(404, "job not found")
+    r = jobs.result(scope.project_id, job_id)
+    if r is None:
+        raise HTTPException(409 if j["status"] in ("queued", "running") else 404, f"no result (status {j['status']})")
+    return FileResponse(r[0], filename=r[1], media_type="text/csv" if r[1].endswith(".csv") else "application/x-ndjson")
