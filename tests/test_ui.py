@@ -130,7 +130,7 @@ def test_trace_page_is_one_plain_span_tree(traj_client):
 
 def test_span_detail_header_pills_tabs_and_facts(client):
     html = client.get(f"/traces/{tid(1).hex()}/spans/{sid(2).hex()}/fragment").text
-    for s in ("<b>Span:</b> llm call", "Service Name", "Trace ID", "Span ID", "Time span", "Duration",
+    for s in ("<b>Span:</b> llm call", "service_name", "trace_id", "span_id", "otel_scope_name", "Span took", "Latency p95", "Operations",
               "Details", "Exception Traceback", "Raw Data", "Pretty", "JSON", 'class="facts"', "Attributes"):
         assert s in html
     assert 'class="card system"' in html and 'class="card user"' in html and 'class="card assistant"' in html
@@ -220,3 +220,42 @@ def test_noise_spans_are_plain_children_in_the_collapsed_trace(tmp_path):
     assert 'class="box" data-n="2"' in html  # root counts every descendant
     assert f'data-parent="{sid(2).hex()}"' in html and 'id="f-noise"' in html  # nested under the noise span
     store.close()
+
+
+AGENT_ATTRS = json.dumps({"gen_ai.operation.name": "invoke_agent", "logfire.msg": "agent run",
+                          "gen_ai.aggregated_usage.input_tokens": 120, "gen_ai.aggregated_usage.output_tokens": 9})
+AGENT_CONTENT = json.dumps({
+    "all_messages": json.dumps([
+        {"role": "user", "parts": [{"type": "text", "content": "refund policy?"}]},
+        {"role": "assistant", "parts": [{"type": "thinking", "content": ""},
+         {"type": "tool_call", "id": "c1", "name": "search_knowledge", "arguments": '{"query": "refund"}'}]},
+        {"role": "user", "parts": [{"type": "tool_call_response", "id": "c1", "name": "search_knowledge", "result": "30 days"}]},
+        {"role": "assistant", "parts": [{"type": "text", "content": "Thirty days."}]}]),
+    "system": '[{"type":"text","content":"be kind"}]', "output": "Thirty days."})
+
+
+@pytest.fixture
+def agent_client(tmp_path):
+    store = Store(tmp_path / "a.db")
+    store.upsert_spans([
+        span(9, 1, name="invoke_agent agent", semantic_kind="agent", operation_name="invoke_agent",
+             attributes=AGENT_ATTRS, content=AGENT_CONTENT, service_name="demo-agent", scope_name="pydantic-ai"),
+        span(9, 2, parent=1, name="chat m", semantic_kind="llm", model="m1", tokens_in=100, tokens_out=9, cost=0.01,
+             service_name="demo-agent"),
+        span(9, 3, parent=1, name="boom", error=True, service_name="demo-agent")])
+    yield TestClient(create_app(Config(db_path=str(tmp_path / "a.db")), store=store))
+    store.close()
+
+
+def test_agent_span_tabs_cards_metrics_raw_and_service_card(agent_client):
+    base = f"/traces/{tid(9).hex()}/spans/{sid(1).hex()}"
+    html = agent_client.get(base + "/fragment").text
+    for t in ("Agent Run", "Metrics", "Raw Data", "Details"):
+        assert t in html
+    assert "Exception Traceback" not in html
+    assert html.index("System") < html.index("refund policy?") < html.index("Thinking") < html.index("search_knowledge") < html.index("30 days") < html.index("Thirty days.")
+    assert "Input tokens" in html and "$0.010000" in html and "Search keys and values" in html
+    assert "Latest error" in html and "4 items" in html and 'data-view="py"' in html
+    # invariant: pages without the fragment never carry span content
+    assert "refund policy?" not in agent_client.get("/").text
+    assert "refund policy?" not in agent_client.get(f"/traces/{tid(9).hex()}").text

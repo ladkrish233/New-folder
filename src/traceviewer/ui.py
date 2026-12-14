@@ -14,6 +14,7 @@ from fastapi.responses import HTMLResponse
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 
+from .agentrun import conversation, flat_record, service_stats, usage
 from .api import _hex, get_store
 from .store import Store
 
@@ -57,6 +58,8 @@ templates.env.filters["ms"] = _ms
 templates.env.filters["dur"] = _human
 templates.env.filters["when"] = _when
 templates.env.filters["clock"] = _clock
+templates.env.filters["took"] = lambda ns: "-" if ns is None else datetime.fromtimestamp(ns / 1e9, timezone.utc).strftime("%b %d %H:%M:%S %p")
+templates.env.filters["short"] = lambda b: "\u2026" + b.hex()[-6:]
 templates.env.filters["hexid"] = lambda b: b.hex()
 templates.env.filters["hue"] = lambda name: zlib.crc32((name or "?").encode()) % 360  # stable colour per service
 LIVE_TRACES = 60  # newest traces rendered on the live page; older ones stay reachable by /traces/{id}
@@ -252,14 +255,57 @@ def _span_ctx(trace_id: str, span_id: str, store: Store, standalone: bool = Fals
     content = _loads(raw)
     content = _view(content, span.name, attrs) if isinstance(content, dict) else ({"raw": raw} if raw else {})
     exc = {k: attrs.get(f"exception.{k}") for k in ("type", "message", "stacktrace")}
-    raw_span = {k: v.hex() if isinstance(v, bytes) else v for k, v in asdict(span).items()
-                if k not in ("attributes", "resource", "content") and v is not None}
-    raw_span.update(attributes=attrs or span.attributes, resource=_loads(span.resource) or span.resource,
-                    content=content or None)
-    return {
+    resource = _loads(span.resource)
+    cj = _loads(raw) if isinstance(_loads(raw), dict) else {}
+    is_agent = span.operation_name == "invoke_agent" or "all_messages" in cj or "pydantic_ai.all_messages" in attrs
+    ctx = {
         "trace_id": trace_id, "span": span, "content": content, "attrs": attrs, "args": _args(attrs), "standalone": standalone,
-        "exc": exc if any(exc.values()) else None, "dur_ns": _dur(span),
-        "raw": json.dumps(raw_span, indent=2, default=str), "span_url": f"/traces/{trace_id}/spans/{span_id}"}
+        "exc": exc if any(exc.values()) else None, "dur_ns": _dur(span), "is_agent": is_agent,
+        "raw": flat_record(span, attrs, resource), "span_url": f"/traces/{trace_id}/spans/{span_id}",
+        "message": attrs.get("logfire.msg") or span.name}
+    stats = service_stats(store.service_spans(span.service_name))
+    ctx["stats"] = stats if stats["requests"] else None
+    if is_agent:
+        ctx.update(_agent_ctx(span, attrs, cj, store.get_trace(tid)))
+    return ctx
+
+
+_RESTORE = {"all_messages": "pydantic_ai.all_messages", "system": "gen_ai.system_instructions",
+            "output": "final_result", "input": "gen_ai.input.messages"}
+
+
+def _final_text(v) -> str:
+    v = _loads(v) if isinstance(v, str) and v[:1] in "[{" else v
+    if isinstance(v, list) and v and all(isinstance(m, dict) and "role" in m for m in v):
+        return _text(v[-1].get("parts", v[-1].get("content")))
+    return v if isinstance(v, str) else "" if v is None else json.dumps(v)
+
+
+def _agent_ctx(span, attrs: dict, raw: dict, trace: list) -> dict:
+    """Agent Run cards, Metrics and Details attributes. Reads content (new rows) or attributes (rows
+    stored before the normalizer moved all_messages out), and gen_ai.input/output.messages as fallback."""
+    pick = lambda ck, ak: raw.get(ck, attrs.get(ak))  # noqa: E731
+    msgs = pick("all_messages", "pydantic_ai.all_messages")
+    if msgs is None:
+        parts = [_loads(x) for x in (raw.get("input"), raw.get("output")) if x is not None]
+        msgs = [m for p in parts if isinstance(p, list) for m in p]
+    cards = conversation(msgs, pick("system", "gen_ai.system_instructions"), _final_text(pick("output", "final_result")))
+    full = {**attrs, **{ak: (_loads(raw[ck]) if ck in raw and isinstance(raw[ck], str) and raw[ck][:1] in "[{" else raw[ck])
+                        for ck, ak in _RESTORE.items() if ck in raw}}
+    for k in ("pydantic_ai.all_messages", "gen_ai.system_instructions", "gen_ai.input.messages"):  # legacy rows: JSON text
+        if isinstance(full.get(k), str) and full[k][:1] in "[{" and _loads(full[k]) is not None:
+            full[k] = _loads(full[k])
+    kids: dict = {}
+    for t in trace:
+        kids.setdefault(t.parent_span_id, []).append(t)
+    llm, stack = [], list(kids.get(span.span_id, []))
+    while stack:
+        t = stack.pop()
+        if t.semantic_kind == "llm":
+            llm.append(t)
+        stack.extend(kids.get(t.span_id, []))
+    return {"cards": cards, "metrics": usage(span, attrs, llm), "full_attrs": full,
+            "args_full": {k: v for k, v in full.items() if not k.startswith(("logfire.", "otel."))}}
 
 
 @router.get("/traces/{trace_id}/spans/{span_id}", response_class=HTMLResponse)

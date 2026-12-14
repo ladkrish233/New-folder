@@ -1,0 +1,165 @@
+"""Pure view logic for the agent-run panel: conversation cards, service stats, usage, raw record."""
+
+from __future__ import annotations
+
+import json
+from datetime import datetime, timezone
+from typing import Any
+
+
+def _loads(v: Any) -> Any:
+    if isinstance(v, str):
+        try:
+            return json.loads(v)
+        except ValueError:
+            return None
+    return v
+
+
+def _text(v: Any) -> str:
+    """Instruction/message payload (str, or a list of {type:text, content}) -> plain text."""
+    v = _loads(v) if isinstance(v, str) and v[:1] in "[{" else v
+    if isinstance(v, list):
+        return "\n".join(p.get("content", "") if isinstance(p, dict) and isinstance(p.get("content"), str)
+                         else json.dumps(p) for p in v)
+    return v if isinstance(v, str) else "" if v is None else json.dumps(v)
+
+
+def _val(v: Any) -> Any:
+    """Tool args/results arrive as JSON text; parse when possible, else keep the string."""
+    p = _loads(v) if isinstance(v, str) and v[:1] in "[{" else None
+    return v if p is None else p
+
+
+def conversation(all_messages: Any, system: Any = None, final: Any = None) -> list[dict]:
+    """pydantic_ai.all_messages (+ system instructions, final_result) -> ordered cards:
+    system, user, thinking, tool (call paired with its response by id), assistant."""
+    msgs = _loads(all_messages)
+    msgs = [m for m in msgs if isinstance(m, dict)] if isinstance(msgs, list) else []
+    results = {p.get("id"): p for m in msgs for p in m.get("parts") or []
+               if isinstance(p, dict) and p.get("type") == "tool_call_response"}
+    cards: list[dict] = []
+    if system:
+        cards.append({"kind": "system", "text": _text(system)})
+    used: set = set()
+    for m in msgs:
+        for p in m.get("parts") or []:
+            if not isinstance(p, dict):
+                continue
+            t = p.get("type")
+            if t == "text":
+                cards.append({"kind": "assistant" if m.get("role") == "assistant" else "user",
+                              "text": _text(p.get("content"))})
+            elif t == "thinking":
+                cards.append({"kind": "thinking", "text": _text(p.get("content"))})
+            elif t == "tool_call":
+                r = results.get(p.get("id"))
+                used.add(p.get("id"))
+                cards.append({"kind": "tool", "name": p.get("name") or "tool", "args": _val(p.get("arguments")),
+                              "result": _val(r.get("result")) if r else None, "has_result": r is not None})
+            elif t == "tool_call_response" and p.get("id") not in used and not any(
+                    q.get("id") == p.get("id") for x in msgs for q in x.get("parts") or []
+                    if isinstance(q, dict) and q.get("type") == "tool_call"):
+                cards.append({"kind": "tool", "name": p.get("name") or "tool", "args": None,
+                              "result": _val(p.get("result")), "has_result": True})
+    final_text = _text(final) if final else ""
+    if final_text and not (cards and cards[-1]["kind"] == "assistant" and cards[-1]["text"] == final_text):
+        cards.append({"kind": "assistant", "text": final_text})
+    return cards
+
+
+def _pct(sorted_vals: list[int], q: float) -> int:
+    return sorted_vals[min(len(sorted_vals) - 1, int(len(sorted_vals) * q))] if sorted_vals else 0
+
+
+def service_stats(spans: list) -> dict:
+    """Requests, error rate, p50/p95 latency and a per-span-name operations table."""
+    def dur(s):
+        return (s.end_ns - s.start_ns) if s.end_ns is not None and s.start_ns is not None else 0
+    by: dict[str, list] = {}
+    for s in spans:
+        by.setdefault(s.name or "(unnamed)", []).append(s)
+    ops = []
+    for name, ss in by.items():
+        errs = [s for s in ss if s.error]
+        ops.append({"name": name, "count": len(ss), "error_pct": round(100 * len(errs) / len(ss)),
+                    "p95_ns": _pct(sorted(map(dur, ss)), 0.95),
+                    "example": ss[0].span_id.hex(), "example_trace": ss[0].trace_id.hex(),
+                    "latest_error": max(errs, key=lambda s: s.start_ns or 0).span_id.hex() if errs else None,
+                    "latest_error_trace": max(errs, key=lambda s: s.start_ns or 0).trace_id.hex() if errs else None})
+    ops.sort(key=lambda o: -o["count"])
+    d = sorted(map(dur, spans))
+    n = len(spans)
+    e = sum(bool(s.error) for s in spans)
+    return {"requests": n, "errors": e, "error_rate": e / n if n else 0.0,
+            "p50_ns": _pct(d, 0.5), "p95_ns": _pct(d, 0.95), "ops": ops}
+
+
+def _n(v: Any) -> int | None:
+    try:
+        return int(float(v)) if not isinstance(v, bool) and v is not None else None
+    except (TypeError, ValueError):
+        return None
+
+
+def _cost(s) -> float | None:
+    if s.cost is not None:
+        return s.cost
+    a = _loads(s.attributes) if s.attributes else None
+    v = a.get("operation.cost") if isinstance(a, dict) else None
+    try:
+        return float(v) if v is not None else None
+    except (TypeError, ValueError):
+        return None
+
+
+def usage(span, attrs: dict, llm_spans: list) -> dict:
+    """Token/cost summary. Agent spans use gen_ai.aggregated_usage.*, others the leaf gen_ai.usage.*;
+    cost and the per-model table come from the llm spans passed in (descendants, or the span itself)."""
+    pre = "gen_ai.aggregated_usage." if span.semantic_kind == "agent" and any(
+        k.startswith("gen_ai.aggregated_usage.") for k in attrs) else "gen_ai.usage."
+    g = lambda *ks: next((_n(attrs[pre + k]) for k in ks if _n(attrs.get(pre + k)) is not None), None)  # noqa: E731
+    models: dict[str, dict] = {}
+    cost = None
+    for s in llm_spans:
+        c = _cost(s)
+        if c is not None:
+            cost = (cost or 0) + c
+        m = models.setdefault(s.model or "unknown", {"model": s.model or "unknown", "calls": 0, "input": 0, "output": 0, "cost": None})
+        m["calls"] += 1
+        m["input"] += s.tokens_in or 0
+        m["output"] += s.tokens_out or 0
+        if c is not None:
+            m["cost"] = (m["cost"] or 0) + c
+    return {"input": g("input_tokens", "prompt_tokens") if g("input_tokens", "prompt_tokens") is not None else span.tokens_in,
+            "output": g("output_tokens", "completion_tokens") if g("output_tokens", "completion_tokens") is not None else span.tokens_out,
+            "cache_read": g("cache_read.input_tokens", "details.cache_read_tokens"),
+            "cache_write": g("cache_creation.input_tokens", "details.cache_write_tokens"),
+            "thinking": g("details.reasoning_tokens"), "cost": cost, "models": list(models.values())}
+
+
+def _iso(ns: int | None) -> str | None:
+    return None if ns is None else datetime.fromtimestamp(ns / 1e9, timezone.utc).isoformat().replace("+00:00", "Z")
+
+
+def flat_record(span, attrs: dict, resource: Any) -> dict:
+    """Logfire-style flattened record for the Raw Data tab."""
+    dur = (span.end_ns - span.start_ns) / 1e9 if span.end_ns is not None and span.start_ns is not None else None
+    r = {
+        "created_at": _iso(span.received_at * 1_000_000 if span.received_at else None),  # received_at is ms
+        "start_timestamp": _iso(span.start_ns), "end_timestamp": _iso(span.end_ns),
+        "trace_id": span.trace_id.hex(), "span_id": span.span_id.hex(), "kind": "span",
+        "level": "error" if span.error else "info",
+        "parent_span_id": span.parent_span_id.hex() if span.parent_span_id else None,
+        "span_name": span.name, "message": attrs.get("logfire.msg") or span.name,
+        "is_exception": bool(span.error), "exception_type": attrs.get("exception.type"),
+        "otel_scope_name": span.scope_name, "service_name": span.service_name,
+        "gen_ai_operation_name": span.operation_name, "gen_ai_request_model": attrs.get("gen_ai.request.model") or span.model,
+        "gen_ai_usage_input_tokens": span.tokens_in, "gen_ai_usage_output_tokens": span.tokens_out,
+        "operation_cost": span.cost if span.cost is not None else attrs.get("operation.cost"),
+        "duration": dur, "otel_status_code": {1: "OK", 2: "ERROR"}.get(span.status or 0, "UNSET"),
+        "attributes": attrs,
+    }
+    if isinstance(resource, dict):
+        r["otel_resource_attributes"] = resource
+    return {k: v for k, v in r.items() if v is not None}

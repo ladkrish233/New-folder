@@ -125,7 +125,8 @@ def test_ingested_trace_is_tree_classified_tokened_and_rendered(env, kind, gz):
 
     # span page renders ordered messages
     html = env.get(f"/traces/{tid}/spans/{CHAT1.hex()}").text
-    order = [html.index(x) for x in (SYSTEM, "weather in Paris", "get_weather")]
+    order = [html.index(SYSTEM), html.index("weather in Paris")]
+    order.append(html.index("get_weather", order[1]))  # the service card also names the tool span
     assert order == sorted(order)
     assert "Pretty" in html
     assert "Sunny in Paris." in env.get(f"/traces/{tid}/spans/{CHAT2.hex()}").text

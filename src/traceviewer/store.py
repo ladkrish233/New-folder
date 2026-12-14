@@ -302,6 +302,13 @@ class Store:
         ).fetchall()
         return [_span_from_row(row) for row in rows]
 
+    def service_spans(self, service: str | None, limit: int = 5000) -> list[Span]:
+        """Newest spans of one service (stats window); shortcut: capped, not time-bounded."""
+        rows = self._conn.execute(
+            f"SELECT {_SPAN_COLUMNS} FROM spans WHERE service_name IS ? ORDER BY start_ns DESC LIMIT ?",
+            (service, limit)).fetchall()
+        return [_span_from_row(r) for r in rows]
+
     def get_span_content(self, trace_id: bytes, span_id: bytes) -> str | None:
         row = self._conn.execute(
             "SELECT content FROM span_content WHERE trace_id = ? AND span_id = ?",

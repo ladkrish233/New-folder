@@ -108,3 +108,10 @@ def test_kind_precedence_vendor_then_name(tmp_path):
 def test_session_resolved_across_requests(tmp_path):
     st = _ingest(tmp_path, _req(S_CHAT2), _req(S_ROOT))  # child first, root later
     assert {s.session_id for s in st.get_trace(TID)} == {"outer"}
+
+
+def test_pydantic_ai_all_messages_moves_to_content(tmp_path):
+    root = (ROOT, b"", "invoke_agent bot", 1, {"gen_ai.operation.name": "invoke_agent", "pydantic_ai.all_messages": MSGS})
+    st = _ingest(tmp_path, _req(root))
+    assert "all_messages" not in st.get_trace(TID)[0].attributes
+    assert json.loads(json.loads(st.get_span_content(TID, ROOT))["all_messages"]) == json.loads(MSGS)

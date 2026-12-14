@@ -94,15 +94,16 @@
     setTimeout(function () { frame.classList.remove("animating"); }, 250);
     if (!o) { selected = null; layout(); }
   }
-  function show(row) {
+  function load(id, url) {
     var my = ++token;
-    selected = row.dataset.id; layout();
+    selected = id; layout();
     pane.innerHTML = '<div class="empty">Loading...</div>';
     setOpen(true);
-    fetch(row.querySelector("a.spanlink").dataset.fragment).then(function (r) { if (!r.ok) throw 0; return r.text(); })
+    fetch(url).then(function (r) { if (!r.ok) throw 0; return r.text(); })
       .then(function (h) { if (my === token) pane.innerHTML = h; })
       .catch(function () { if (my === token) pane.innerHTML = '<div class="empty">Could not load span.</div>'; });
   }
+  function show(row) { load(row.dataset.id, row.querySelector("a.spanlink").dataset.fragment); }
   views.addEventListener("click", function (e) {
     var tg = e.target.closest("button.box");
     if (tg) { var id = tg.closest(".row").dataset.id; open[id] = tg.getAttribute("aria-expanded") !== "true"; layout(); return; }
@@ -112,6 +113,8 @@
   });
   // Panel: close, copy, tabs, Pretty|JSON (delegated: the fragment is swapped per span).
   pane.addEventListener("click", function (e) {
+    var lk = e.target.closest("a[data-sel]");
+    if (lk) { e.preventDefault(); load(lk.dataset.sel, lk.dataset.fragment); return; }
     var b = e.target.closest("button"); if (!b) return;
     if (b.dataset.act === "close") return setOpen(false);
     if (b.dataset.copy != null) {
@@ -124,9 +127,17 @@
       pane.querySelectorAll(".tabp").forEach(function (p) { p.hidden = p.dataset.pane !== b.dataset.tab; });
     }
     if (b.dataset.view) {
-      pane.querySelectorAll(".seg button").forEach(function (t) { t.setAttribute("aria-pressed", String(t === b)); });
-      pane.querySelectorAll(".view").forEach(function (p) { p.hidden = p.dataset.viewpane !== b.dataset.view; });
+      var mine = [].map.call(b.parentNode.querySelectorAll("button"), function (t) { return t.dataset.view; });
+      b.parentNode.querySelectorAll("button").forEach(function (t) { t.setAttribute("aria-pressed", String(t === b)); });
+      pane.querySelectorAll(".view").forEach(function (p) { if (mine.indexOf(p.dataset.viewpane) >= 0) p.hidden = p.dataset.viewpane !== b.dataset.view; });
     }
+  });
+  // Raw Data search: hide JSON lines whose text lacks the query; a line holding a match keeps its ancestors.
+  pane.addEventListener("input", function (e) {
+    if (!e.target.classList.contains("rawq")) return;
+    var v = e.target.value.trim().toLowerCase(), root = e.target.parentNode;
+    root.querySelectorAll("details.jt").forEach(function (d) { if (v) d.open = true; });
+    root.querySelectorAll(".jl").forEach(function (l) { l.hidden = !!v && l.textContent.toLowerCase().indexOf(v) < 0; });
   });
   var drag = null, raf = 0;
   handle.addEventListener("pointerdown", function (e) { drag = { x: e.clientX, w: width }; handle.setPointerCapture(e.pointerId); frame.classList.add("dragging"); });

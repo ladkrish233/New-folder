@@ -30,7 +30,7 @@ _NAME_RULES = [
 # Heavy payload attribute -> content field. Moved out of `attributes`.
 _CONTENT_KEYS = {
     "gen_ai.input.messages": "input", "gen_ai.system_instructions": "system",
-    "gen_ai.output.messages": "output", "final_result": "output",
+    "gen_ai.output.messages": "output", "pydantic_ai.all_messages": "all_messages", "final_result": "output",
     "gen_ai.tool.call.arguments": "tool_arguments", "tool_arguments": "tool_arguments",
     "gen_ai.tool.call.result": "tool_result", "tool_response": "tool_result",
 }
