@@ -1,0 +1,21 @@
+{% extends "base.html" %}{% block title %}Span {{ span.name }}{% endblock %}
+{% block body %}
+<p><a href="/traces/{{ trace_id }}">&larr; trace</a></p>
+<h1>{{ span.name or "(unnamed)" }}</h1>
+<dl>
+  <dt>Model</dt><dd>{{ span.model or "-" }}</dd>
+  <dt>Tokens in</dt><dd>{{ span.tokens_in if span.tokens_in is not none else "-" }}</dd>
+  <dt>Tokens out</dt><dd>{{ span.tokens_out if span.tokens_out is not none else "-" }}</dd>
+  <dt>Cost</dt><dd>{{ span.cost if span.cost is not none else "-" }}</dd>
+  <dt>Duration</dt><dd>{{ ((span.end_ns - span.start_ns) if span.end_ns is not none and span.start_ns is not none else none)|ms }}</dd>
+</dl>
+{% if exc %}<section class="exception"><h2>Exception</h2>
+<p><b>{{ exc.type }}</b>: {{ exc.message }}</p><pre>{{ exc.stacktrace }}</pre></section>{% endif %}
+{% if content.messages %}<section><h2>Messages</h2>
+{% for m in content.messages %}<div class="msg {{ m.role }}"><b>{{ m.role }}</b><pre>{{ m.content if m.content is string else m.content|tojson }}</pre></div>{% endfor %}</section>{% endif %}
+{% if content.tool_calls %}<section><h2>Tool calls</h2>
+{% for c in content.tool_calls %}<div class="tool"><b>{{ c.name }}</b>
+<pre>args: {{ c.args|tojson }}</pre><pre>result: {{ c.result if c.result is string else c.result|tojson }}</pre></div>{% endfor %}</section>{% endif %}
+{% if content.raw %}<section><h2>Content</h2><pre>{{ content.raw }}</pre></section>{% endif %}
+<details><summary>Raw attributes</summary><pre>{{ attrs }}</pre></details>
+{% endblock %}

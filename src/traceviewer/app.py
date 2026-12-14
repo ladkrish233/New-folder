@@ -16,6 +16,7 @@ from .api import router as api_router
 from .config import Config, load_config
 from .ingest import DecodeError, Ingestor, TooLarge, decode_request, inflate
 from .store import Store
+from .ui import router as ui_router, static as ui_static
 
 logger = logging.getLogger(__name__)
 
@@ -33,6 +34,8 @@ def create_app(config: Config | None = None, store: Store | None = None) -> Fast
     app.state.ingest = ingest
     app.state.config, app.state.store = config, store
     app.include_router(api_router)
+    app.include_router(ui_router)
+    app.mount("/static", ui_static, name="static")
 
     @app.get("/healthz")
     def healthz() -> dict[str, str]:

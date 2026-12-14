@@ -1,0 +1,13 @@
+body{font:14px system-ui,sans-serif;margin:0;color:#222;background:#fff}
+header{background:#222;padding:.6rem 1rem}header a{color:#fff;text-decoration:none;font-weight:600}
+main{padding:1rem}table{border-collapse:collapse;width:100%}th,td{text-align:left;padding:.3rem .6rem;border-bottom:1px solid #ddd}
+form#filters{display:flex;flex-wrap:wrap;gap:.8rem;margin-bottom:1rem;align-items:end}
+.err,.flag{color:#b00020;font-weight:600}pre{white-space:pre-wrap;background:#f5f5f5;padding:.5rem;margin:.3rem 0}
+.row{display:grid;grid-template-columns:minmax(14rem,30%) 6rem 1fr;align-items:center;border-bottom:1px solid #eee;padding:2px 0}
+.row[data-error=true]{background:#fff0f0}.row.hidden{display:none}
+.label{padding-left:calc(var(--depth)*1.2rem)}.toggle{width:1.4rem}
+.track{position:relative;height:.9rem;background:#f0f0f0}.bar{position:absolute;top:0;bottom:0;background:#3b82f6}
+.row[data-error=true] .bar{background:#b00020}
+.msg,.tool,.exception{margin:.5rem 0}.msg.system{border-left:3px solid #888}.msg.user{border-left:3px solid #3b82f6}
+.msg.assistant{border-left:3px solid #16a34a}.msg.tool{border-left:3px solid #d97706}dt{font-weight:600;float:left;clear:left;width:8rem}dd{margin:0 0 .2rem 8rem}
+@media (prefers-color-scheme:dark){body{background:#111;color:#ddd}pre,.track{background:#222}.row[data-error=true]{background:#2a1214}th,td,.row{border-color:#333}a{color:#8ab4ff}}

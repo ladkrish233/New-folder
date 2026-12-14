@@ -90,3 +90,8 @@ def test_gitignore_covers_local_artifacts():
     for pattern in (".venv", "__pycache__", "*.pyc"):
         assert pattern in gitignore
     assert ".pytest_cache" in gitignore or ".pytest_cache/" in gitignore
+
+
+def test_ui_assets_are_packaged():
+    pyproject = _read("pyproject.toml")
+    assert "package-data" in pyproject and "templates" in pyproject and "static" in pyproject
