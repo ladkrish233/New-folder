@@ -133,5 +133,54 @@
    "http_errors": 0,
    "workers": 4
   }
+ },
+ "5000000": {
+  "ingest_direct": {
+   "spans": 5000124,
+   "traces": 624899,
+   "seconds": 721.7,
+   "spans_per_s": 6928
+  },
+  "db_bytes": 48297115648,
+  "reads": {
+   "idle_rss_mb": 52.9,
+   "list_first_page": {
+    "n": 6,
+    "p50_ms": 5966.9,
+    "p95_ms": 16438.9,
+    "errors": 0
+   },
+   "list_service": {
+    "n": 22,
+    "p50_ms": 1886.7,
+    "p95_ms": 4080.1,
+    "errors": 0
+   },
+   "list_errors": {
+    "n": 9,
+    "p50_ms": 5233.3,
+    "p95_ms": 5606.4,
+    "errors": 0
+   },
+   "open_trace": {
+    "n": 10,
+    "p50_ms": 4930.7,
+    "p95_ms": 4998.6,
+    "errors": 0
+   },
+   "sessions_list": {
+    "n": 12,
+    "p50_ms": 847.9,
+    "p95_ms": 1788.8,
+    "errors": 0
+   },
+   "service_card": {
+    "n": 40,
+    "p50_ms": 34.9,
+    "p95_ms": 47.8,
+    "errors": 0
+   },
+   "rss_after_reads_mb": 101.0
+  }
  }
 }
