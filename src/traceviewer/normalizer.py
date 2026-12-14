@@ -125,7 +125,7 @@ def normalize_span(span: Span, raw: Any) -> Span:
     return span
 
 
-_SESSION_KEYS = ("gen_ai.conversation.id", "session.id", "traceloop.association.properties.session_id",
+_SESSION_KEYS = ("gen_ai.conversation.id", "session.id", "langfuse.session.id", "traceloop.association.properties.session_id",
                  "langsmith.metadata.session_id", "langsmith.metadata.thread_id")
 
 

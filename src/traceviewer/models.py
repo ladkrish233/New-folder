@@ -53,6 +53,7 @@ class TraceSummary:
     tokens_in: int | None
     tokens_out: int | None
     cost: float | None
+    user_id: str | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -73,3 +74,11 @@ class TraceFilter:
     error_only: bool = False
     span_name_text: str | None = None
     agent_only: bool = False
+    user_id: str | None = None
+    tag: str | None = None
+    session_id: str | None = None
+    score_name: str | None = None  # has a score of this name ...
+    score_min: float | None = None  # ... with value in [min, max] ...
+    score_max: float | None = None
+    score_label: str | None = None  # ... or this categorical label
+    sort: str | None = None  # "score_desc" / "score_asc" (needs score_name); default newest first

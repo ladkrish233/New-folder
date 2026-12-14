@@ -176,3 +176,8 @@ table.grid td{padding:8px;border-bottom:1px solid var(--line);vertical-align:mid
 /* view-mode toggle, synthetic agent-run row */
 .seg{display:flex;border:1px solid var(--line2);border-radius:8px;overflow:hidden}.seg button{border:0;border-radius:0;height:30px;background:var(--bg)}.seg button[aria-pressed=true]{background:var(--sel);font-weight:600}
 .spanlink.synth{font-weight:600}
+/* identity line, facet filters, users table */
+.idline{display:flex;flex-wrap:wrap;gap:6px 14px;align-items:center;padding:2px 16px 8px;color:var(--muted)}.idline b{font-weight:500;color:var(--faint)}.idline a:hover{color:var(--text)}
+.tag{border:1px solid var(--line2);border-radius:10px;padding:0 8px;font-size:12px}.md{color:var(--muted)}
+.facets{display:flex;flex-direction:column;gap:6px;min-width:240px}.facets label{display:flex;flex-direction:column;font-size:12px;color:var(--muted)}.facets input,.facets select{height:28px;border:1px solid var(--line2);border-radius:6px;background:var(--bg);padding:0 8px}
+table.grid .r{text-align:right}

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import time
 from datetime import datetime, timezone
+from typing import Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from fastapi.responses import FileResponse
@@ -45,6 +46,7 @@ class TraceSummaryOut(BaseModel):
     tokens_in: int | None
     tokens_out: int | None
     cost: float | None
+    user_id: str | None = None
 
     @classmethod
     def of(cls, t: TraceSummary) -> TraceSummaryOut:
@@ -156,13 +158,22 @@ def list_traces(
     service: str | None = None,
     error_only: bool = False,
     q: str | None = None,
+    user: str | None = None,
+    tag: str | None = None,
+    session: str | None = None,
+    score: str | None = None,
+    score_min: float | None = None,
+    score_max: float | None = None,
+    score_label: str | None = None,
+    sort: Literal["score_desc", "score_asc"] | None = None,
     limit: int = Query(50, ge=1, le=500),
     offset: int = Query(0, ge=0, le=10_000),
     cursor: str | None = None,
     count: bool = False,
 ) -> TracePage:
-    f = TraceFilter(start_ns, end_ns, service, error_only, q)
-    after = _parse_cursor(cursor) if cursor else None
+    f = TraceFilter(start_ns, end_ns, service, error_only, q, user_id=user, tag=tag, session_id=session, score_name=score,
+                    score_min=score_min, score_max=score_max, score_label=score_label, sort=sort if score else None)
+    after = _parse_cursor(cursor) if cursor and not f.sort else None
     # one extra row says whether another page exists, so no COUNT is needed; offset is kept for old callers
     rows = store.list_traces(scope.project_id, f, limit + 1 + (0 if after else offset), after)
     page = (rows if after else rows[offset:])
@@ -171,6 +182,21 @@ def list_traces(
     return TracePage(items=[TraceSummaryOut.of(t) for t in page], limit=limit, offset=offset,
                      total=store.count_traces(scope.project_id, f) if count else None,
                      next_cursor=_cursor(page[-1]) if more else None)
+
+
+class UserOut(BaseModel):
+    user_id: str
+    traces: int
+    errors: int
+    tokens: int
+    cost: float
+    last_seen_ns: int | None
+
+
+@router.get("/users", response_model=list[UserOut])
+def list_users(store: Store = Depends(get_store), scope: Scope = Depends(resolve_scope),
+               limit: int = Query(500, ge=1, le=5000)) -> list[UserOut]:
+    return [UserOut(**u) for u in store.list_users(scope.project_id, limit)]
 
 
 @router.get("/traces/{trace_id}", response_model=TraceDetail)

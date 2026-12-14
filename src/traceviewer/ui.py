@@ -15,6 +15,7 @@ from fastapi.responses import HTMLResponse
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 
+from . import identity
 from .agentrun import _val, agent_name, conversation, flat_record, is_agent_span, is_noise, pair_tool_call, service_stats, usage
 from .api import _hex, get_store
 from .auth import Scope, current_user, get_auth, ui_scope
@@ -99,11 +100,29 @@ def _theme(theme: str) -> str:
     return theme if theme in ("dark", "light") else ""
 
 
+def _facets(request: Request) -> dict:
+    """Server-side list filters from the query string: user, tag, session, score (+ range / label), sort."""
+    q = request.query_params
+
+    def num(k):
+        try:
+            return float(q[k]) if q.get(k) else None
+        except ValueError:
+            raise HTTPException(422, f"{k} must be a number") from None
+
+    score = q.get("score") or None
+    return dict(user_id=q.get("user") or None, tag=q.get("tag") or None, session_id=q.get("session") or None, score_name=score,
+                score_min=num("score_min"), score_max=num("score_max"), score_label=q.get("score_label") or None,
+                sort=q.get("sort") if score and q.get("sort") in ("score_desc", "score_asc") else None)
+
+
 @router.get("/", response_class=HTMLResponse)
 def trace_list(request: Request, theme: str = "", all: int = 0, store: Store = Depends(get_store),
                scope: Scope = Depends(ui_scope)):
     """Live view: newest agent traces (all=1: every trace), oldest first, each collapsed to its root row."""
-    recent = list(reversed(store.list_traces(scope.project_id, TraceFilter(agent_only=not all), LIVE_TRACES)))
+    facets = _facets(request)
+    found = store.list_traces(scope.project_id, TraceFilter(agent_only=not all, **facets), LIVE_TRACES)
+    recent = found if facets["sort"] else list(reversed(found))  # time order is oldest first; a score sort keeps its own order
     groups = [_group(*_rows(spans, bool(all)), spans) for spans in (store.get_trace(scope.project_id, t.trace_id) for t in recent)]
     first_run = not groups and not store.list_traces(scope.project_id, None, 1)
     flash = None
@@ -112,11 +131,16 @@ def trace_list(request: Request, theme: str = "", all: int = 0, store: Store = D
         flash = m.group(1) if m else None
     resp = templates.TemplateResponse(request, "live.html", {
         "groups": groups, "services": _services(groups), "theme": _theme(theme), "embed": False, "range": "3600", "poll": True,
-        "title": "Live", "expand": False, "show_all": bool(all), "first_run": first_run, "flash_token": flash,
+        "title": "Live", "expand": False, "show_all": bool(all), "facets": request.query_params, "first_run": first_run, "flash_token": flash,
         "endpoint": f"{request.url.scheme}://{request.url.hostname}:{get_auth(request).config.otlp_port}"})
     if flash:
         resp.delete_cookie("olf_flash", path="/")
     return resp
+
+
+@router.get("/users", response_class=HTMLResponse)
+def users_page(request: Request, theme: str = "", store: Store = Depends(get_store), scope: Scope = Depends(ui_scope)):
+    return templates.TemplateResponse(request, "users.html", {"users": store.list_users(scope.project_id), "theme": _theme(theme)})
 
 
 @router.get("/traces/{trace_id}", response_class=HTMLResponse)
@@ -128,7 +152,7 @@ def trace_detail(request: Request, trace_id: str, theme: str = "", all: int = 0,
     rows, total = _rows(spans, bool(all))
     runs = [r["span"] for r in rows if r["span"].operation_name == "invoke_agent"]
     return templates.TemplateResponse(request, "trace.html", {
-        "trace_id": trace_id, "auto": runs[0].span_id.hex() if len(runs) == 1 else "", "groups": [_group(rows, total, spans)], "n": len(rows), "total_ns": total,
+        "trace_id": trace_id, "ident": identity.trace_meta(spans), "auto": runs[0].span_id.hex() if len(runs) == 1 else "", "groups": [_group(rows, total, spans)], "n": len(rows), "total_ns": total,
         "theme": _theme(theme), "expand": True, "poll": False})
 
 

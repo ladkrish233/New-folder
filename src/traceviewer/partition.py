@@ -20,7 +20,7 @@ from pathlib import Path
 
 from . import rollup
 
-SHARD_VERSION = 1
+SHARD_VERSION = 2  # 1 = spans, summaries, hourly rollups; 2 = + trace_summary.user_id, trace_tag, score, rollup_tool
 MAX_WRITERS_OPEN = 64  # LRU cap on cached write connections (file descriptors)
 MAX_READERS_PER_THREAD = 12
 
@@ -72,7 +72,8 @@ CREATE TABLE IF NOT EXISTS trace_summary (
     tokens_in INTEGER,
     tokens_out INTEGER,
     cost REAL,
-    is_agent INTEGER NOT NULL DEFAULT 0
+    is_agent INTEGER NOT NULL DEFAULT 0,
+    user_id TEXT
 ) WITHOUT ROWID;
 CREATE INDEX IF NOT EXISTS idx_ts_start ON trace_summary (start_ns DESC, trace_id);
 CREATE INDEX IF NOT EXISTS idx_ts_service ON trace_summary (service_name, start_ns DESC, trace_id);
@@ -83,7 +84,27 @@ CREATE VIEW IF NOT EXISTS session_summary AS
 SELECT session_id, COUNT(*) AS trace_count, SUM(span_count) AS span_count, MIN(start_ns) AS start_ns,
        MAX(end_ns) AS end_ns, SUM(error_count) AS error_count
 FROM trace_summary WHERE session_id IS NOT NULL GROUP BY session_id;
-""" + rollup.DDL
+CREATE TABLE IF NOT EXISTS trace_tag (
+    tag TEXT NOT NULL,
+    trace_id BLOB NOT NULL,
+    PRIMARY KEY (tag, trace_id)
+) WITHOUT ROWID;
+CREATE TABLE IF NOT EXISTS score (
+    id INTEGER PRIMARY KEY,
+    trace_id BLOB NOT NULL,
+    span_id BLOB,
+    name TEXT NOT NULL,
+    data_type TEXT NOT NULL CHECK (data_type IN ('numeric', 'boolean', 'categorical')),
+    value REAL,
+    label TEXT,
+    comment TEXT,
+    source TEXT NOT NULL CHECK (source IN ('api', 'ui', 'eval')),
+    author TEXT,
+    created_at INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_score_trace ON score (trace_id);
+CREATE INDEX IF NOT EXISTS idx_score_name ON score (name, value);
+""" + rollup.DDL + rollup.TOOL_DDL
 
 
 def month_of_ns(ns: int) -> str:
@@ -131,11 +152,26 @@ def open_writer(path: str) -> sqlite3.Connection:
     _configure(conn, True)
     if conn.execute("PRAGMA user_version").fetchone()[0] < SHARD_VERSION:
         conn.execute("BEGIN IMMEDIATE")
-        for stmt in _statements(SCHEMA):
-            conn.execute(stmt)
+        try:
+            upgrade(conn)
+        except BaseException:
+            conn.execute("ROLLBACK")
+            raise
         conn.execute(f"PRAGMA user_version = {SHARD_VERSION}")
         conn.execute("COMMIT")
     return conn
+
+
+def upgrade(conn: sqlite3.Connection) -> None:
+    """Create or upgrade the shard schema in the caller's transaction. Idempotent. A version 1 shard gets the new
+    tables, the user_id column and one backfill pass over its spans (identity, tool rollup)."""
+    for stmt in _statements(SCHEMA):
+        conn.execute(stmt)
+    if not any(r[1] == "user_id" for r in conn.execute("PRAGMA table_info(trace_summary)")):
+        conn.execute("ALTER TABLE trace_summary ADD COLUMN user_id TEXT")
+        rollup.backfill_identity(conn)
+        rollup.rebuild_tools(conn)
+    conn.execute("CREATE INDEX IF NOT EXISTS idx_ts_user ON trace_summary (user_id, start_ns DESC) WHERE user_id IS NOT NULL")
 
 
 class ShardPool:

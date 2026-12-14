@@ -22,11 +22,11 @@ import zlib
 from collections import OrderedDict
 from pathlib import Path
 
-from . import rollup
+from . import identity, rollup
 from .agentrun import AGENT_KINDS, AGENT_OPS
 from .models import SessionSummary, Span, TraceFilter, TraceSummary
 from .normalizer import resolve_sessions
-from .partition import POOL, add_months, month_bounds_ns, month_of_ns, valid_month
+from .partition import POOL, SHARD_VERSION, add_months, month_bounds_ns, month_of_ns, valid_month
 
 logger = logging.getLogger(__name__)
 
@@ -159,16 +159,18 @@ _UPSERT_CONTENT = (
     "INSERT INTO span_content (trace_id, span_id, content, content_bytes) VALUES (?, ?, ?, ?) "
     "ON CONFLICT(trace_id, span_id) DO UPDATE SET content = excluded.content, content_bytes = excluded.content_bytes"
 )
-_TRACE_SUMMARY_COLUMNS = (
+_TS_INSERT = (
     "trace_id, root_name, service_name, session_id, root_semantic_kind, "
     "start_ns, end_ns, duration_ns, span_count, error_count, tokens_in, tokens_out, cost"
 )
+_TRACE_SUMMARY_COLUMNS = _TS_INSERT + ", user_id"
 # Recompute one trace's summary row from its spans in the writer's transaction. Idempotent, so spans that
 # are re-sent (or change) never double count; cost is one indexed read of the trace's few spans.
 _REFRESH_SUMMARY = (
-    f"INSERT OR REPLACE INTO trace_summary ({_TRACE_SUMMARY_COLUMNS}, is_agent) "
+    f"INSERT OR REPLACE INTO trace_summary ({_TS_INSERT}, is_agent, user_id) "
     "SELECT ?, r.name, r.service_name, r.session_id, r.semantic_kind, a.start_ns, a.end_ns, a.end_ns - a.start_ns, "
-    "a.span_count, a.error_count, a.tokens_in, a.tokens_out, a.cost, a.is_agent FROM ("
+    "a.span_count, a.error_count, a.tokens_in, a.tokens_out, a.cost, a.is_agent, "
+    "(SELECT t.user_id FROM trace_summary t WHERE t.trace_id = ?) FROM ("
     "SELECT MIN(start_ns) AS start_ns, MAX(end_ns) AS end_ns, COUNT(*) AS span_count, "
     "COALESCE(SUM(CASE WHEN error THEN 1 ELSE 0 END), 0) AS error_count, SUM(tokens_in) AS tokens_in, "
     f"SUM(tokens_out) AS tokens_out, SUM(cost) AS cost, MAX(CASE WHEN {_agent_sql('spans')} THEN 1 ELSE 0 END) AS is_agent "
@@ -177,6 +179,36 @@ _REFRESH_SUMMARY = (
     "SELECT 1 FROM spans p WHERE p.trace_id = s.trace_id AND p.span_id = s.parent_span_id) "
     "ORDER BY s.start_ns, s.span_id LIMIT 1) r"
 )
+
+
+SCORE_TYPES = ("numeric", "boolean", "categorical")
+SCORE_SOURCES = ("api", "ui", "eval")
+
+
+def validate_score(name, data_type, value, label, comment, source) -> dict:
+    """Normalized {name, value, label, comment} or ValueError. numeric -> finite float; boolean -> 0/1; categorical -> label."""
+    if not isinstance(name, str) or not name.strip() or len(name.strip()) > 100:
+        raise ValueError("name must be 1-100 characters")
+    if data_type not in SCORE_TYPES:
+        raise ValueError(f"data_type must be one of {', '.join(SCORE_TYPES)}")
+    if source not in SCORE_SOURCES:
+        raise ValueError(f"source must be one of {', '.join(SCORE_SOURCES)}")
+    if comment is not None and (not isinstance(comment, str) or len(comment) > 2000):
+        raise ValueError("comment must be a string of at most 2000 characters")
+    v = lab = None
+    if data_type == "categorical":
+        if not isinstance(label, str) or not label.strip() or len(label.strip()) > 100:
+            raise ValueError("categorical scores need a label of 1-100 characters")
+        lab = label.strip()
+    elif data_type == "boolean":
+        if value not in (0, 1, True, False) or isinstance(value, str):
+            raise ValueError("boolean scores need value true/false (or 1/0)")
+        v = float(value)
+    else:
+        if isinstance(value, bool) or not isinstance(value, (int, float)) or value != value or abs(value) == float("inf"):
+            raise ValueError("numeric scores need a finite number value")
+        v = float(value)
+    return {"name": name.strip(), "value": v, "label": lab, "comment": comment or None}
 
 
 def _now_ms() -> int:
@@ -229,7 +261,7 @@ def _merge_summaries(rows: list[TraceSummary]) -> list[TraceSummary]:
             root_semantic_kind=first.root_semantic_kind or other.root_semantic_kind, start_ns=st, end_ns=en,
             duration_ns=None if st is None or en is None else en - st, span_count=t.span_count + o.span_count,
             error_count=t.error_count + o.error_count, tokens_in=_add(t.tokens_in, o.tokens_in),
-            tokens_out=_add(t.tokens_out, o.tokens_out), cost=_add(t.cost, o.cost))
+            tokens_out=_add(t.tokens_out, o.tokens_out), cost=_add(t.cost, o.cost), user_id=first.user_id or other.user_id)
     return list(seen.values())
 
 
@@ -281,6 +313,7 @@ class Store:
 
         self.migration = ensure_layout(self, delete_backup)  # result dict when this open migrated a legacy file
         self._reconcile()
+        self._upgrade_shards()
 
     # -- catalog ---------------------------------------------------------------------------------
     def _connect(self) -> sqlite3.Connection:
@@ -363,6 +396,20 @@ class Store:
                           [(p, m, now) for p, m in found - have])
             c.executemany("DELETE FROM partitions WHERE project_id = ? AND month = ?", list(have - found))
             c.execute("COMMIT")
+
+    def _upgrade_shards(self) -> None:
+        """Bring shards written by an older version to SHARD_VERSION (readers ignore a shard below it)."""
+        for p in self.partitions():
+            if not os.path.exists(p["path"]):
+                continue
+            con = sqlite3.connect(f"file:{p['path']}?mode=ro", uri=True)
+            try:
+                old = con.execute("PRAGMA user_version").fetchone()[0] < SHARD_VERSION
+            finally:
+                con.close()
+            if old:
+                with POOL.wlock(p["path"]):
+                    POOL.writer(p["path"])
 
     def partitions(self, project_id: int | None = None) -> list[dict]:
         """Registry rows with the current file size, newest month first."""
@@ -448,9 +495,17 @@ class Store:
                 content = [(s.trace_id, s.span_id, pack_span(s).content, s.content_size) for s in spans if s.content is not None]
                 if content:
                     conn.executemany(_UPSERT_CONTENT, content)
-                conn.executemany(_REFRESH_SUMMARY, [(t, t, t) for t in traces])
-                rollup.apply_delta(conn, (rollup.span_contribution(s) for s in spans),
-                                   (rollup.span_contribution(_span_from_row(old[k])) for k in by_key if k in old))
+                conn.executemany(_REFRESH_SUMMARY, [(t, t, t, t) for t in traces])
+                olds = [_span_from_row(old[k]) for k in by_key if k in old]
+                rollup.apply_delta(conn, (rollup.span_contribution(s) for s in spans), (rollup.span_contribution(o) for o in olds))
+                rollup.apply_tool_delta(conn, spans, olds)
+                if identity.mentions(spans):  # user / tags of the whole trace: stored spans plus this batch
+                    for t in traces:
+                        mine = [s for s in spans if s.trace_id == t] + [_span_from_row(r) for k, r in old.items() if k[0] == t and k not in by_key]
+                        user, tags = identity.of_spans(mine)
+                        if user or tags:
+                            conn.execute("UPDATE trace_summary SET user_id = COALESCE(?, user_id) WHERE trace_id = ?", (user, t))
+                            conn.executemany("INSERT OR IGNORE INTO trace_tag (tag, trace_id) VALUES (?, ?)", [(g, t) for g in tags])
             except BaseException:
                 conn.execute("ROLLBACK")
                 raise
@@ -535,6 +590,21 @@ class Store:
             params.append(f.service_name)
         if f.agent_only:
             clauses.append("ts.is_agent = 1")
+        for col, val in (("user_id", f.user_id), ("session_id", f.session_id)):
+            if val:
+                clauses.append(f"ts.{col} = ?")
+                params.append(val)
+        if f.tag:
+            clauses.append("ts.trace_id IN (SELECT trace_id FROM trace_tag WHERE tag = ?)")
+            params.append(f.tag)
+        if f.score_name:
+            sc = "sc.trace_id = ts.trace_id AND sc.name = ?"
+            params.append(f.score_name)
+            for cond, val in (("sc.value >= ?", f.score_min), ("sc.value <= ?", f.score_max), ("sc.label = ?", f.score_label)):
+                if val is not None:
+                    sc += f" AND {cond}"
+                    params.append(val)
+            clauses.append(f"EXISTS (SELECT 1 FROM score sc WHERE {sc})")
         if f.error_only:
             clauses.append("ts.error_count > 0")
         if f.span_name_text:
@@ -547,6 +617,8 @@ class Store:
         """Newest first. ``after`` = (start_ns, trace_id) of the last row seen: keyset pagination, no OFFSET.
         Walks shards newest first and stops as soon as ``limit`` rows are certain (no older shard can beat them)."""
         f = trace_filter or TraceFilter()
+        if f.score_name and f.sort in ("score_desc", "score_asc"):
+            return self._list_by_score(project_id, f, limit)
         where, params = self._trace_where(f)
         if after is not None:
             where += " AND (ts.start_ns < ? OR (ts.start_ns = ? AND ts.trace_id > ?))"
@@ -606,6 +678,124 @@ class Store:
                 rows += [_trace_summary_from_row(r) for r in conn.execute(
                     f"SELECT {_TRACE_SUMMARY_COLUMNS} FROM trace_summary WHERE session_id = ?", (session_id,))]
         return sorted(_merge_summaries(rows), key=lambda t: (t.start_ns if t.start_ns is not None else -1, t.trace_id))
+
+    def _list_by_score(self, project_id: int, f: TraceFilter, limit: int | None) -> list[TraceSummary]:
+        """Traces carrying score ``f.score_name`` ordered by its mean value. No keyset pagination: each shard returns its
+        own top ``limit`` and the merge keeps the best (shortcut: offset paging only, fine for a filtered view)."""
+        where, params = self._trace_where(f)
+        desc = f.sort == "score_desc"
+        sql = (f"SELECT {_TRACE_SUMMARY_COLUMNS}, (SELECT AVG(sc.value) FROM score sc WHERE sc.trace_id = ts.trace_id AND sc.name = ?) AS sv "
+               f"FROM trace_summary ts WHERE {where} ORDER BY sv {'DESC' if desc else 'ASC'}, ts.start_ns DESC"
+               + (f" LIMIT {int(limit)}" if limit is not None else ""))
+        rows: list[tuple[float, TraceSummary]] = []
+        for m in self._shards_for_range(project_id, f.start_ns, f.end_ns):
+            conn = POOL.reader(self.path_of(project_id, m))
+            if conn is not None:
+                rows += [(r["sv"] if r["sv"] is not None else 0.0, _trace_summary_from_row(r)) for r in conn.execute(sql, [f.score_name] + params)]
+        rows.sort(key=lambda x: (-x[0] if desc else x[0], _sort_key(x[1])))
+        out = [t for _, t in rows]
+        return out if limit is None else out[:limit]
+
+    def list_users(self, project_id: int, limit: int = 500) -> list[dict]:
+        """Users seen in this project: traces, errors, tokens, cost, last seen. Most traces first."""
+        acc: dict[str, dict] = {}
+        for m in self.months(project_id):
+            conn = POOL.reader(self.path_of(project_id, m))
+            if conn is None:
+                continue
+            for r in conn.execute("SELECT user_id, COUNT(*), SUM(error_count > 0), COALESCE(SUM(tokens_in), 0) + COALESCE(SUM(tokens_out), 0), "
+                                  "COALESCE(SUM(cost), 0), MAX(start_ns) FROM trace_summary WHERE user_id IS NOT NULL GROUP BY user_id"):
+                u = acc.setdefault(r[0], {"user_id": r[0], "traces": 0, "errors": 0, "tokens": 0, "cost": 0.0, "last_seen_ns": None})
+                u["traces"] += r[1]
+                u["errors"] += r[2]
+                u["tokens"] += r[3]
+                u["cost"] += r[4]
+                u["last_seen_ns"] = max((x for x in (u["last_seen_ns"], r[5]) if x is not None), default=None)
+        return sorted(acc.values(), key=lambda u: (-u["traces"], u["user_id"]))[:limit]
+
+    # -- scores (per trace, so they live in the trace's shard and go with it on retention) ----------
+    def _score_shard(self, project_id: int, trace_id: bytes, span_id: bytes | None) -> str | None:
+        """Path of the shard holding the trace (and the span, when given), else None."""
+        for m in self._trace_months(project_id, trace_id):
+            conn = POOL.reader(self.path_of(project_id, m))
+            if conn is not None and (span_id is None or conn.execute("SELECT 1 FROM spans WHERE trace_id = ? AND span_id = ?",
+                                                                     (trace_id, span_id)).fetchone()):
+                return self.path_of(project_id, m)
+        return None
+
+    def add_score(self, project_id: int, trace_id: bytes, name: str, data_type: str, value=None, label: str | None = None,
+                  comment: str | None = None, source: str = "api", author: str | None = None, span_id: bytes | None = None) -> dict | None:
+        """Attach a score to a trace (or one of its spans). None when the trace/span is not in this project; ValueError when
+        the score is malformed. A ui `feedback` score replaces the same author's earlier one on the same target."""
+        v = validate_score(name, data_type, value, label, comment, source)
+        path = self._score_shard(project_id, trace_id, span_id)
+        if path is None:
+            return None
+        now = int(time.time())
+        with POOL.wlock(path):
+            conn = POOL.writer(path)
+            conn.execute("BEGIN IMMEDIATE")
+            try:
+                if source == "ui" and name == "feedback" and author:
+                    conn.execute("DELETE FROM score WHERE trace_id = ? AND span_id IS ? AND name = ? AND author = ? AND source = 'ui'",
+                                 (trace_id, span_id, name, author))
+                cur = conn.execute("INSERT INTO score (trace_id, span_id, name, data_type, value, label, comment, source, author, created_at) "
+                                   "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                                   (trace_id, span_id, v["name"], data_type, v["value"], v["label"], v["comment"], source, author, now))
+            except BaseException:
+                conn.execute("ROLLBACK")
+                raise
+            conn.execute("COMMIT")
+        return {"id": cur.lastrowid, "trace_id": trace_id.hex(), "span_id": span_id.hex() if span_id else None, "name": v["name"],
+                "data_type": data_type, "value": v["value"], "label": v["label"], "comment": v["comment"], "source": source,
+                "author": author, "created_at": now}
+
+    def list_scores(self, project_id: int, trace_id: bytes) -> list[dict]:
+        out: list[dict] = []
+        for m in self._trace_months(project_id, trace_id):
+            conn = POOL.reader(self.path_of(project_id, m))
+            if conn is not None:
+                for r in conn.execute("SELECT id, trace_id, span_id, name, data_type, value, label, comment, source, author, created_at "
+                                      "FROM score WHERE trace_id = ? ORDER BY created_at, id", (trace_id,)):
+                    out.append({**dict(r), "trace_id": r["trace_id"].hex(), "span_id": r["span_id"].hex() if r["span_id"] else None})
+        return out
+
+    def delete_score(self, project_id: int, trace_id: bytes, score_id: int) -> bool:
+        for m in self._trace_months(project_id, trace_id):
+            path = self.path_of(project_id, m)
+            with POOL.wlock(path):
+                conn = POOL.writer(path)
+                if conn.execute("DELETE FROM score WHERE id = ? AND trace_id = ?", (score_id, trace_id)).rowcount:
+                    return True
+        return False
+
+    def score_summary(self, project_id: int, lo_s: int, hi_s: int) -> list[dict]:
+        """Per score name: how many, and the mean of numeric/boolean values, for scores created in [lo_s, hi_s)."""
+        acc: dict[str, list] = {}
+        lo_m = add_months(month_of_ns(max(lo_s, 0) * 10**9), -1)  # shortcut: a score on a trace older than that is not counted
+        for m in self.months(project_id):
+            conn = POOL.reader(self.path_of(project_id, m)) if m >= lo_m else None
+            if conn is not None:
+                for r in conn.execute("SELECT name, COUNT(*), COUNT(value), COALESCE(SUM(value), 0) FROM score "
+                                      "WHERE created_at >= ? AND created_at < ? GROUP BY name", (lo_s, hi_s)):
+                    a = acc.setdefault(r[0], [0, 0, 0.0])
+                    a[0] += r[1]
+                    a[1] += r[2]
+                    a[2] += r[3]
+        return sorted(({"name": n, "count": a[0], "mean": a[2] / a[1] if a[1] else None} for n, a in acc.items()), key=lambda x: -x["count"])
+
+    def tool_metrics(self, project_id: int, lo_s: int, hi_s: int, limit: int = 10) -> list[dict]:
+        """Most-called tools in [lo_s, hi_s) from the tool rollup (never reads span rows)."""
+        acc: dict[str, list[int]] = {}
+        lo_m, hi_m = add_months(month_of_ns(max(lo_s, 0) * 10**9), -1), add_months(month_of_ns(max(hi_s, 0) * 10**9), 1)
+        for m in self.months(project_id):
+            conn = POOL.reader(self.path_of(project_id, m)) if lo_m <= m <= hi_m else None
+            if conn is not None:
+                for k, (c, e) in rollup.tools(conn, lo_s, hi_s).items():
+                    a = acc.setdefault(k, [0, 0])
+                    a[0] += c
+                    a[1] += e
+        return [{"tool": k, "calls": a[0], "errors": a[1]} for k, a in sorted(acc.items(), key=lambda kv: (-kv[1][0], kv[0]))[:limit]]
 
     # -- rollups ---------------------------------------------------------------------------------
     def metrics(self, project_id: int, lo_s: int, hi_s: int, group_by: tuple[str, ...] = (), interval_s: int = 3600) -> list[dict]:
@@ -724,7 +914,7 @@ class Store:
                 try:
                     removed += conn.execute(f"SELECT COALESCE(SUM(span_count), 0) FROM trace_summary WHERE trace_id IN ({q})",
                                             ids).fetchone()[0]
-                    for t in ("span_content", "spans", "trace_summary"):
+                    for t in ("span_content", "spans", "trace_tag", "score", "trace_summary"):
                         conn.execute(f"DELETE FROM {t} WHERE trace_id IN ({q})", ids)
                 except BaseException:
                     conn.execute("ROLLBACK")

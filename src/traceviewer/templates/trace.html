@@ -5,6 +5,11 @@
   <span class="grow"></span><input type="search" id="q" placeholder="Search your spans..." aria-label="Search spans">
   <details class="filter" id="filter"><summary>Filter</summary><div class="menu">
     <label class="chk"><input type="checkbox" id="f-all"> Show all spans (incl. HTTP/MCP)</label></div></details></div>
+{% if ident.user or ident.session or ident.tags or ident.metadata %}<div class="idline">
+  {% if ident.user %}<span><b>user</b> <a href="{{ base }}/?all=1&amp;user={{ ident.user|urlencode }}{% if scope.token %}&amp;token={{ scope.token }}{% endif %}">{{ ident.user }}</a></span>{% endif %}
+  {% if ident.session %}<span><b>session</b> <a href="{{ base }}/?all=1&amp;session={{ ident.session|urlencode }}{% if scope.token %}&amp;token={{ scope.token }}{% endif %}">{{ ident.session }}</a></span>{% endif %}
+  {% for t in ident.tags %}<a class="tag" href="{{ base }}/?all=1&amp;tag={{ t|urlencode }}{% if scope.token %}&amp;token={{ scope.token }}{% endif %}">{{ t }}</a>{% endfor %}
+  {% for k, v in ident.metadata.items() %}<span class="mono md">{{ k }}={{ v }}</span>{% endfor %}</div>{% endif %}
 <div class="frame" id="frame">
 <main class="center"><div id="views">{% include "_tree.html" %}</div></main>
 {% include "_panel.html" %}
