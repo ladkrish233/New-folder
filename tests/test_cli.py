@@ -34,7 +34,8 @@ def test_serve_dispatches_to_server_with_loaded_config(monkeypatch):
     assert server.served_config.ui_port == 1234
 
 
-def test_cleanup_runs_without_error():
+def test_cleanup_runs_without_error(monkeypatch, tmp_path):
+    monkeypatch.setenv("DB_PATH", str(tmp_path / "t.db"))
     assert main(["cleanup"]) == 0
 
 
