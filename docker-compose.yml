@@ -1,6 +1,6 @@
 services:
   traceviewer:
-    image: ghcr.io/ladkrish233/new-folder:latest
+    image: ghcr.io/ladkrish233/openlog:latest
     build: .
     ports:
       - "127.0.0.1:8080:8080"

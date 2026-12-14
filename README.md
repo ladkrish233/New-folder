@@ -18,7 +18,7 @@ docker run --rm \
   -p 127.0.0.1:8080:8080 \
   -p 127.0.0.1:4318:4318 \
   -v traceviewer-data:/data \
-  ghcr.io/ladkrish233/new-folder:latest
+  ghcr.io/ladkrish233/openlog:latest
 ```
 
 Or with Docker Compose (bundled `docker-compose.yml`, `build: .` so you can run
