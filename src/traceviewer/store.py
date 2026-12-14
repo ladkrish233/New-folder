@@ -408,8 +408,12 @@ class Store:
                                check_same_thread=False)  # FastAPI threadpool reads
         conn.row_factory = sqlite3.Row
         conn.execute("PRAGMA journal_mode=WAL")
-        conn.execute("PRAGMA synchronous=NORMAL")
+        conn.execute("PRAGMA synchronous=NORMAL")  # WAL + NORMAL: durable across app crashes; a power cut may lose the last commits
         conn.execute("PRAGMA busy_timeout=5000")
+        conn.execute("PRAGMA cache_size=-65536")  # 64 MiB page cache per connection
+        conn.execute("PRAGMA mmap_size=268435456")  # reads served from the OS page cache via mmap
+        conn.execute("PRAGMA temp_store=MEMORY")
+        conn.execute("PRAGMA wal_autocheckpoint=8000")  # ~32 MiB WAL: fewer checkpoints under blob-heavy ingest
         return conn
 
     @property

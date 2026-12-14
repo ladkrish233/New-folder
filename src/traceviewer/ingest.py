@@ -162,20 +162,38 @@ class Ingestor:
                 self._thread = threading.Thread(target=self._loop, name="ingest-writer", daemon=True)
                 self._thread.start()
 
+    COALESCE_SPANS = 4000  # one transaction per this many spans (or whatever is already queued)
+
+    def _drain(self, first: tuple[int, list[Span]]) -> list[tuple[int, list[Span]]]:
+        """First item plus whatever else is already queued, up to COALESCE_SPANS: fewer, larger transactions."""
+        items, n = [first], len(first[1])
+        while n < self.COALESCE_SPANS:
+            try:
+                item = self._q.get_nowait()
+            except queue.Empty:
+                break
+            items.append(item)
+            n += len(item[1])
+        return items
+
     def _loop(self) -> None:
         store = Store(self._db_path)
         try:
             while not (self._stop.is_set() and self._q.empty()):
                 self._run.wait()
                 try:
-                    project_id, batch = self._q.get(timeout=0.1)
+                    items = self._drain(self._q.get(timeout=0.1))
                 except queue.Empty:
                     continue
-                try:
-                    store.upsert_spans(project_id, self._with_sessions(store, project_id, batch))
-                except Exception:
-                    logger.exception("ingest: dropped batch of %d spans", len(batch))
-                finally:
+                by_project: dict[int, list[Span]] = {}
+                for project_id, batch in items:
+                    by_project.setdefault(project_id, []).extend(batch)
+                for project_id, batch in by_project.items():
+                    try:
+                        store.upsert_spans(project_id, self._with_sessions(store, project_id, batch))
+                    except Exception:
+                        logger.exception("ingest: dropped batch of %d spans", len(batch))
+                for _ in items:
                     self._q.task_done()
         finally:
             store.close()
