@@ -21,6 +21,7 @@ from opentelemetry.proto.collector.trace.v1.trace_service_pb2 import (
 )
 
 from .models import Span
+from .normalizer import normalize_span, resolve_sessions
 from .store import Store
 
 logger = logging.getLogger(__name__)
@@ -144,7 +145,7 @@ class Ingestor:
     def __init__(self, db_path: str, queue_size: int, normalize: Normalizer | None = None):
         self._db_path = db_path
         self._q: queue.Queue[list[Span]] = queue.Queue(maxsize=queue_size)
-        self._normalize = normalize
+        self._normalize = normalize or normalize_span
         self._lock = threading.Lock()
         self._thread: threading.Thread | None = None
         self._stop = threading.Event()
@@ -167,13 +168,25 @@ class Ingestor:
                 except queue.Empty:
                     continue
                 try:
-                    store.upsert_spans(batch)
+                    store.upsert_spans(self._with_sessions(store, batch))
                 except Exception:
                     logger.exception("ingest: dropped batch of %d spans", len(batch))
                 finally:
                     self._q.task_done()
         finally:
             store.close()
+
+    @staticmethod
+    def _with_sessions(store: Store, batch: list[Span]) -> list[Span]:
+        # Session is trace-level but spans arrive across requests: merge in the spans
+        # already stored for these traces, resolve, and re-write any whose id changed.
+        # shortcut: re-reads each touched trace per batch, fine at v1 volumes.
+        new = {(s.trace_id, s.span_id) for s in batch}
+        old = [
+            s for t in {s.trace_id for s in batch}
+            for s in store.get_trace(t) if (s.trace_id, s.span_id) not in new
+        ]
+        return batch + [s for s in resolve_sessions(batch + old) if s not in batch]
 
     def submit(self, req: ExportTraceServiceRequest) -> int:
         """Enqueue; returns rejected-span count. Raises queue.Full on backpressure."""
