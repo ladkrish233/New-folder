@@ -245,7 +245,8 @@ class Store:
         parent = Path(self.db_path).parent
         if str(parent):
             parent.mkdir(parents=True, exist_ok=True)
-        conn = sqlite3.connect(self.db_path, timeout=5.0, isolation_level=None)
+        conn = sqlite3.connect(self.db_path, timeout=5.0, isolation_level=None,
+                               check_same_thread=False)  # FastAPI threadpool reads
         conn.row_factory = sqlite3.Row
         conn.execute("PRAGMA journal_mode=WAL")
         conn.execute("PRAGMA synchronous=NORMAL")
@@ -358,3 +359,49 @@ class Store:
             (session_id,),
         ).fetchall()
         return [_trace_summary_from_row(row) for row in rows]
+
+    def cleanup(
+        self,
+        retention_days: int | None = None,
+        max_bytes: int | None = None,
+        now_ms: int | None = None,
+    ) -> int:
+        """Apply retention; returns spans deleted. No limits set deletes nothing."""
+        deleted = 0
+        if retention_days is not None:
+            cutoff = (now_ms if now_ms is not None else _now_ms()) - retention_days * 86_400_000
+            deleted += self._delete_oldest("received_at < ?", (cutoff,), None)
+        if max_bytes is not None:
+            # shortcut: size = used pages (excludes free pages), one span per step (slow for huge DBs, batch then); VACUUM at the end shrinks the file
+            while self._used_bytes() > max_bytes:
+                n = self._delete_oldest("1", (), 1)
+                if n == 0:
+                    break
+                deleted += n
+        if deleted:
+            self._conn.execute("VACUUM")
+            self._conn.execute("PRAGMA wal_checkpoint(TRUNCATE)")
+        return deleted
+
+    def _used_bytes(self) -> int:
+        q = lambda p: self._conn.execute(f"PRAGMA {p}").fetchone()[0]  # noqa: E731
+        return (q("page_count") - q("freelist_count")) * q("page_size")
+
+    def _delete_oldest(self, where: str, params: tuple, limit: int | None) -> int:
+        pick = (
+            f"SELECT trace_id, span_id FROM spans WHERE {where} "
+            f"ORDER BY start_ns, span_id{f' LIMIT {limit}' if limit else ''}"
+        )
+        self._conn.execute("BEGIN IMMEDIATE")
+        try:
+            self._conn.execute(
+                f"DELETE FROM span_content WHERE span_id IN (SELECT span_id FROM ({pick}))", params
+            )
+            cur = self._conn.execute(
+                f"DELETE FROM spans WHERE (trace_id, span_id) IN ({pick})", params
+            )
+        except Exception:
+            self._conn.execute("ROLLBACK")
+            raise
+        self._conn.execute("COMMIT")
+        return cur.rowcount

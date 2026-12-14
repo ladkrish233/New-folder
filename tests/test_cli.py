@@ -36,3 +36,17 @@ def test_serve_dispatches_to_server_with_loaded_config(monkeypatch):
 
 def test_cleanup_runs_without_error():
     assert main(["cleanup"]) == 0
+
+
+def test_cleanup_applies_retention_from_env(monkeypatch, tmp_path):
+    from traceviewer.models import Span
+    from traceviewer.store import Store
+
+    db = tmp_path / "c.db"
+    with Store(db) as store:
+        store.upsert_spans([Span(trace_id=b"t" * 16, span_id=b"s" * 8, received_at=0)])
+    monkeypatch.setenv("DB_PATH", str(db))
+    monkeypatch.setenv("RETENTION_DAYS", "1")
+    assert main(["cleanup"]) == 0
+    with Store(db) as store:
+        assert store.get_trace(b"t" * 16) == []

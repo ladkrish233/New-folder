@@ -12,13 +12,15 @@ from opentelemetry.proto.collector.trace.v1.trace_service_pb2 import (
     ExportTraceServiceResponse,
 )
 
+from .api import router as api_router
 from .config import Config, load_config
 from .ingest import DecodeError, Ingestor, TooLarge, decode_request, inflate
+from .store import Store
 
 logger = logging.getLogger(__name__)
 
 
-def create_app(config: Config | None = None) -> FastAPI:
+def create_app(config: Config | None = None, store: Store | None = None) -> FastAPI:
     config = config or load_config()
     ingest = Ingestor(config.db_path, config.ingest_queue_size)
 
@@ -29,6 +31,8 @@ def create_app(config: Config | None = None) -> FastAPI:
 
     app = FastAPI(title="traceviewer", lifespan=lifespan)
     app.state.ingest = ingest
+    app.state.config, app.state.store = config, store
+    app.include_router(api_router)
 
     @app.get("/healthz")
     def healthz() -> dict[str, str]:
