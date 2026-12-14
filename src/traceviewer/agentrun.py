@@ -85,12 +85,14 @@ _HTTP = re.compile(r"^(GET|POST|PUT|PATCH|DELETE|HEAD|OPTIONS)\b")
 
 def is_noise(s, leaf: bool) -> bool:
     """The one noise rule: JSON-RPC/MCP protocol, plain HTTP spans, bare zero-duration leaves. Never errors,
-    never spans carrying gen_ai attributes or agent work (unless the name is protocol)."""
-    if s.error or "gen_ai." in (s.attributes or ""):
+    never spans carrying gen_ai attributes or agent work."""
+    if s.error:
         return False
     name = s.name or ""
-    if _PROTOCOL.search(name):
-        return True
+    if _PROTOCOL.search(name):  # FastMCP server spans carry gen_ai.tool.name but only mirror the real tool span
+        return s.operation_name not in AGENT_OPS
+    if "gen_ai." in (s.attributes or ""):
+        return False
     if is_agent_span(s):
         return False
     if _HTTP.search(name) or leaf and s.scope_name and "httpx" in s.scope_name:
