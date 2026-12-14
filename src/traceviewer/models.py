@@ -34,7 +34,8 @@ class Span:
     attributes: str | None = None
     resource: str | None = None
     received_at: int | None = None
-    content: str | None = None
+    content: str | bytes | None = None  # bytes = already zlib-packed by the ingest thread
+    content_size: int | None = None  # utf-8 size of the unpacked content when ``content`` is packed
 
 
 @dataclass(frozen=True, slots=True)

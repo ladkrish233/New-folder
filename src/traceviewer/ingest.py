@@ -22,7 +22,7 @@ from opentelemetry.proto.collector.trace.v1.trace_service_pb2 import (
 
 from .models import Span
 from .normalizer import normalize_span, resolve_sessions
-from .store import Store
+from .store import Store, pack_span
 
 logger = logging.getLogger(__name__)
 
@@ -136,7 +136,7 @@ def to_spans(
                     received_at=received_at,
                 )
                 try:
-                    spans.append(normalize(span, raw) if normalize else span)
+                    spans.append(pack_span(normalize(span, raw) if normalize else span))
                 except Exception:
                     logger.exception("ingest: normalizer failed, rejecting span")
                     rejected += 1

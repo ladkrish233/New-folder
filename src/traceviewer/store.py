@@ -10,6 +10,7 @@ from __future__ import annotations
 import logging
 import sqlite3
 import time
+import zlib
 from pathlib import Path
 
 from .agentrun import AGENT_KINDS, AGENT_OPS
@@ -316,6 +317,29 @@ _BACKFILL_SUMMARY = (
 )
 
 
+COMPRESS_MIN = 256  # below this the zlib header costs more than it saves
+ZLIB_LEVEL = 1
+
+
+def pack_content(text: str) -> str | bytes:
+    """New rows: zlib BLOB. Short text and every row written before compression stay TEXT; typeof() tells them apart."""
+    raw = text.encode("utf-8")
+    return zlib.compress(raw, ZLIB_LEVEL) if len(raw) >= COMPRESS_MIN else text
+
+
+def pack_span(span: Span) -> Span:
+    """Pack ``span.content`` in place (idempotent). The ingest request thread does this so compression runs in
+    parallel with the writer instead of inside its transaction."""
+    if isinstance(span.content, str):
+        span.content_size = len(span.content.encode("utf-8"))
+        span.content = pack_content(span.content)
+    return span
+
+
+def unpack_content(value: str | bytes | None) -> str | None:
+    return zlib.decompress(value).decode("utf-8") if isinstance(value, bytes) else value
+
+
 def _now_ms() -> int:
     return time.time_ns() // 1_000_000
 
@@ -438,7 +462,7 @@ class Store:
             return 0
         rows = [(project_id, *_span_row(span)) for span in spans]
         content_rows = [
-            (project_id, span.trace_id, span.span_id, span.content, len(span.content.encode("utf-8")))
+            (project_id, span.trace_id, span.span_id, pack_span(span).content, span.content_size)
             for span in spans
             if span.content is not None
         ]
@@ -476,7 +500,7 @@ class Store:
             "SELECT content FROM span_content WHERE project_id = ? AND trace_id = ? AND span_id = ?",
             (project_id, trace_id, span_id),
         ).fetchone()
-        return None if row is None else row["content"]
+        return None if row is None else unpack_content(row["content"])
 
     def get_span_content_size(self, project_id: int, trace_id: bytes, span_id: bytes) -> int | None:
         row = self._conn.execute(
