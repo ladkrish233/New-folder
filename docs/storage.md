@@ -9,7 +9,8 @@ shard, compression, boring tech.
 
 ```
 <data dir>/traces.db                      catalog: orgs, users, projects, tokens, sessions, invites,
-                                          partition registry, jobs, per-project retention
+                                          partition registry, jobs, per-project retention,
+                                          datasets and dataset items
 <data dir>/spans/<project_id>/<YYYY-MM>.db  span data: one file per project per UTC month
 <data dir>/jobs/<job_id>.{jsonl,csv}      export results (removed after JOB_TTL_S)
 ```
@@ -20,7 +21,8 @@ column and a query can only reach what the caller's `project_id` maps to.
 
 Each shard holds `spans`, `span_content` (zlib BLOB; old TEXT rows stay readable), `trace_summary`
 (one row per trace, recomputed from the trace's spans inside the write transaction), `session_summary`
-(view over `trace_summary`) and `rollup_hourly`.
+(view over `trace_summary`), `rollup_hourly`, and, from shard version 2, `trace_tag`, `score` and `rollup_tool`
+(`trace_summary` also gained `user_id`). Upgrade and design notes: [features.md](features.md).
 
 ## Routing
 
@@ -79,7 +81,8 @@ you delete it (`--delete-backup` removes it after verification).
 
 `traceviewer/spanstore.py` defines the span-storage surface as a `typing.Protocol`:
 `write_batch`, `get_trace`, `get_trace_summary`, `list_traces`, `list_sessions`, `get_session`,
-`get_span_content`, `metrics`, `cleanup`. `Store` is the only implementation. No other backend is
+`get_span_content`, `metrics`, `cleanup`, plus `list_users`, `tool_metrics`, `add_score` / `list_scores` / `delete_score` /
+`score_summary` (the Postgres/ClickHouse notes below apply: scores and tags are rows keyed by trace id). `Store` is the only implementation. No other backend is
 implemented; this is how one would map.
 
 | method | Postgres | ClickHouse |

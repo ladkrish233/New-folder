@@ -305,7 +305,8 @@ Measured on a 16-thread desktop with NVMe (details in [docs/perf/results.md](doc
 - **Size:** ~4.4 KB per span with content compressed; `MAX_BYTES`/`RETENTION_DAYS` drop whole monthly files.
 - **Metrics without scanning spans:** `GET /o/<org>/p/<project>/api/metrics?from=&to=&group_by=model,service&interval=hour|day`
   reads hourly rollups (counts, errors, tokens, cost, latency histogram; also by `user.id` and `tag` when present).
-- **Heavy reads in the background:** `POST .../api/jobs {"kind":"export_traces","params":{"format":"csv"}}`, poll
+- **Heavy reads in the background:** `POST .../api/jobs {"kind":"export_traces","params":{"format":"csv"}}` (or
+  `"export_dataset"`), poll
   `GET .../api/jobs/<id>`, download `.../result`.
 
 Who it fits: a team or a product with agent traffic up to a few million spans per day on one machine, with a
@@ -339,7 +340,35 @@ the metric tables from span data.
 - Light and dark themes follow the OS setting.
 
 Only agent, LLM, tool, retriever and embedding spans are shown by default. Error
-spans are never hidden.
+spans are never hidden. Details for the sections below: [docs/features.md](docs/features.md).
+
+### Agent runs and All traces
+
+A toggle above the list switches between **Agent runs** (default: agent traces, with FastAPI/ASGI/HTTP/MCP plumbing
+hidden, and several top rows grouped under one row named after the agent run) and **All traces** (`?all=1`).
+
+### Users, sessions, tags, metadata
+
+`user.id` / `langfuse.user.id`, `session.id` / `langfuse.session.id` / `gen_ai.conversation.id`, tags and metadata are
+read from OpenTelemetry attributes. Filter the list by user, tag or session (Filter menu, or
+`/api/traces?user=&tag=&session=`); the **Users** page shows traces, errors, tokens, cost and last seen per user.
+
+### Scores and feedback
+
+Thumbs up/down on a trace or span, or any numeric / boolean / categorical score with a comment, from the UI or
+`POST .../api/traces/<id>/scores` (session as member, or the project's write token). Filter and sort the list by score
+(`?score=feedback&score_min=1&sort=score_desc`).
+
+### Dashboard
+
+`/o/<org>/p/<project>/dashboard`: traces, errors, latency p50/p95, tokens and cost by model over time, top tools, top
+users. Built from the rollups (no span scan), drawn as inline SVG, no chart library.
+
+### Datasets
+
+Collect traces or spans as (input, expected output) items, edit them, and export JSON or CSV
+(`.../api/datasets/<id>/export?format=csv`; big ones through `POST .../api/jobs {"kind":"export_dataset",...}`).
+Items copy their data, so they outlive retention.
 
 ## Framework support
 
