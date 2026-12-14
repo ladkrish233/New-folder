@@ -71,3 +71,4 @@ class TraceFilter:
     service_name: str | None = None
     error_only: bool = False
     span_name_text: str | None = None
+    agent_only: bool = False

@@ -2,7 +2,9 @@
 {% block bodyclass %}fixed{% endblock %}
 {% block main %}
 <div class="toolbar"><a href="/" class="back">&larr; Traces</a><span class="mono id">{{ trace_id[:16] }}</span><span class="meta">{{ n }} spans &middot; {{ total_ns|dur }}</span>
-  <span class="grow"></span><input type="search" id="q" placeholder="Search your spans..." aria-label="Search spans"></div>
+  <span class="grow"></span><input type="search" id="q" placeholder="Search your spans..." aria-label="Search spans">
+  <details class="filter" id="filter"><summary>Filter</summary><div class="menu">
+    <label class="chk"><input type="checkbox" id="f-all"> Show all spans (incl. HTTP/MCP)</label></div></details></div>
 <div class="frame" id="frame">
 <main class="center"><div id="views">{% include "_tree.html" %}</div></main>
 {% include "_panel.html" %}

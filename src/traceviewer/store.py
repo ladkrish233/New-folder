@@ -12,6 +12,7 @@ import sqlite3
 import time
 from pathlib import Path
 
+from .agentrun import AGENT_KINDS, AGENT_OPS
 from .models import SessionSummary, Span, TraceFilter, TraceSummary
 
 logger = logging.getLogger(__name__)
@@ -162,6 +163,12 @@ _TRACE_SUMMARY_COLUMNS = (
 )
 
 
+def _agent_sql(alias: str) -> str:
+    """SQL twin of agentrun.is_agent_span (a test keeps them in step)."""
+    ops, kinds = ",".join(f"'{o}'" for o in AGENT_OPS), ",".join(f"'{k}'" for k in AGENT_KINDS)
+    return f"({alias}.operation_name IN ({ops}) OR {alias}.semantic_kind IN ({kinds}))"
+
+
 def _now_ms() -> int:
     return time.time_ns() // 1_000_000
 
@@ -303,9 +310,10 @@ class Store:
         return [_span_from_row(row) for row in rows]
 
     def service_spans(self, service: str | None, limit: int = 5000) -> list[Span]:
-        """Newest spans of one service (stats window); shortcut: capped, not time-bounded."""
+        """Newest agent spans of one service (stats window); shortcut: capped, not time-bounded."""
         rows = self._conn.execute(
-            f"SELECT {_SPAN_COLUMNS} FROM spans WHERE service_name IS ? ORDER BY start_ns DESC LIMIT ?",
+            f"SELECT {_SPAN_COLUMNS} FROM spans WHERE service_name IS ? AND {_agent_sql('spans')} "
+            "ORDER BY start_ns DESC LIMIT ?",
             (service, limit)).fetchall()
         return [_span_from_row(r) for r in rows]
 
@@ -342,6 +350,8 @@ class Store:
         if trace_filter.service_name is not None:
             clauses.append("ts.service_name = ?")
             params.append(trace_filter.service_name)
+        if trace_filter.agent_only:
+            clauses.append(f"EXISTS (SELECT 1 FROM spans a WHERE a.trace_id = ts.trace_id AND {_agent_sql('a')})")
         if trace_filter.error_only:
             clauses.append("ts.error_count > 0")
         if trace_filter.span_name_text:

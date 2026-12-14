@@ -288,3 +288,17 @@ def test_cleanup_max_bytes_trims_oldest_first(tmp_path):
         remaining = [s.span_id for s in store.get_trace(_tid(1))]
         assert remaining and _sid(10) in remaining and _sid(1) not in remaining
         assert path.stat().st_size <= cap
+
+
+def test_agent_only_filters_traces_and_service_spans_like_is_agent_span(tmp_path):
+    from traceviewer.agentrun import is_agent_span
+    with Store(tmp_path / "ag.db") as st:
+        spans = [make_span(trace_id=_tid(1), span_id=_sid(1), name="PUT", semantic_kind="other", operation_name=None),
+                 make_span(trace_id=_tid(2), span_id=_sid(2), name="invoke_agent a"),
+                 make_span(trace_id=_tid(2), span_id=_sid(3), name="GET", semantic_kind="other", operation_name=None),
+                 make_span(trace_id=_tid(3), span_id=_sid(4), name="x", semantic_kind="retriever", operation_name=None)]
+        st.upsert_spans(spans)
+        assert {t.trace_id for t in st.list_traces(TraceFilter(agent_only=True))} == {_tid(2), _tid(3)}
+        assert len(st.list_traces()) == 3
+        got = {s.span_id for s in st.service_spans("agent-runner")}
+        assert got == {s.span_id for s in spans if is_agent_span(s)}

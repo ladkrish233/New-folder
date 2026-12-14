@@ -3,9 +3,8 @@
 from __future__ import annotations
 
 import json
-import re
 import zlib
-from dataclasses import asdict
+from dataclasses import replace
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -14,8 +13,9 @@ from fastapi.responses import HTMLResponse
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 
-from .agentrun import conversation, flat_record, service_stats, usage
+from .agentrun import _val, conversation, flat_record, is_agent_span, is_noise, pair_tool_call, service_stats, usage
 from .api import _hex, get_store
+from .models import TraceFilter
 from .store import Store
 
 HERE = Path(__file__).parent
@@ -74,35 +74,37 @@ def _theme(theme: str) -> str:
 
 
 @router.get("/", response_class=HTMLResponse)
-def trace_list(request: Request, theme: str = "", store: Store = Depends(get_store)):
-    """Live view: newest traces, oldest first, each collapsed to its root row."""
-    recent = list(reversed(store.list_traces()[:LIVE_TRACES]))
-    groups = [_group(*_rows(spans), spans) for spans in (store.get_trace(t.trace_id) for t in recent)]
+def trace_list(request: Request, theme: str = "", all: int = 0, store: Store = Depends(get_store)):
+    """Live view: newest agent traces (all=1: every trace), oldest first, each collapsed to its root row."""
+    recent = list(reversed(store.list_traces(TraceFilter(agent_only=not all))[:LIVE_TRACES]))
+    groups = [_group(*_rows(spans, bool(all)), spans) for spans in (store.get_trace(t.trace_id) for t in recent)]
     return templates.TemplateResponse(request, "live.html", {
         "groups": groups, "services": _services(groups), "theme": _theme(theme), "embed": False, "range": "3600", "poll": True,
         "title": "Live", "expand": False})
 
 
 @router.get("/traces/{trace_id}", response_class=HTMLResponse)
-def trace_detail(request: Request, trace_id: str, theme: str = "", store: Store = Depends(get_store)):
+def trace_detail(request: Request, trace_id: str, theme: str = "", all: int = 0, store: Store = Depends(get_store)):
     spans = store.get_trace(_hex(trace_id))
     if not spans:
         raise HTTPException(404, "trace not found")
-    rows, total = _rows(spans)
+    rows, total = _rows(spans, bool(all))
+    runs = [r["span"] for r in rows if r["span"].operation_name == "invoke_agent"]
     return templates.TemplateResponse(request, "trace.html", {
-        "trace_id": trace_id, "groups": [_group(rows, total, spans)], "n": len(rows), "total_ns": total,
+        "trace_id": trace_id, "auto": runs[0].span_id.hex() if len(runs) == 1 else "", "groups": [_group(rows, total, spans)], "n": len(rows), "total_ns": total,
         "theme": _theme(theme), "expand": True, "poll": False})
 
 
 @router.get("/sessions/{session_id}/embed", response_class=HTMLResponse)
-def session_embed(request: Request, session_id: str, theme: str = "",
+def session_embed(request: Request, session_id: str, theme: str = "", all: int = 0,
                   store: Store = Depends(get_store)):
     """Trajectory of every trace of one session, for an iframe: no chrome, polled by the page."""
     groups: list[dict] = []
     for t in store.get_session(session_id):  # start order, so traces read oldest first
         spans = store.get_trace(t.trace_id)
-        rows, total = _rows(spans)
-        groups.append(_group(rows, total, spans))
+        if all or any(map(is_agent_span, spans)):
+            rows, total = _rows(spans, bool(all))
+            groups.append(_group(rows, total, spans))
     origins = request.app.state.config.embed_origins
     resp = templates.TemplateResponse(request, "live.html", {
         "groups": groups, "services": _services(groups), "theme": _theme(theme), "embed": True, "range": "0", "poll": True,
@@ -120,38 +122,38 @@ def _group(rows: list[dict], total: int, spans) -> dict:
 
 
 def _sub(s) -> str | None:
-    """Muted text after the span name: the model for llm spans, the tool name for tool spans."""
+    """Muted text after the span name: the model for llm spans."""
     if s.semantic_kind == "llm":
         return s.model
-    if s.semantic_kind == "tool" and s.attributes and "gen_ai.tool.name" in s.attributes:
-        a = _loads(s.attributes)
-        n = a.get("gen_ai.tool.name") if isinstance(a, dict) else None
-        return n if isinstance(n, str) and n != s.name else None
     return None
 
 
-_PROTOCOL = re.compile(r"^(MCP |initialize\b|notifications/|tools/|resources/|prompts/|server/|completion/|"
-                       r"logging/|sampling/|roots/|ping$)")
-_HTTP = re.compile(r"^(GET|POST|PUT|PATCH|DELETE|HEAD|OPTIONS)\b")
-_KEEP = ("agent", "llm", "tool", "retriever", "embedding")
+def _label(s) -> str:
+    """Row text: a tool span reads as the bare tool name, not `execute_tool <name>`."""
+    n = s.name or "(unnamed)"
+    return n.removeprefix("execute_tool ") if s.operation_name == "execute_tool" or s.semantic_kind == "tool" else n
 
 
-def is_noise(s, leaf: bool) -> bool:
-    """Plumbing a Logfire-style tree would not show: JSON-RPC/MCP protocol, bare HTTP client leaves,
-    zero-duration spans with no attributes. Never errors, never spans carrying gen_ai attributes."""
-    if s.error or "gen_ai." in (s.attributes or ""):
-        return False
-    name = s.name or ""
-    if _PROTOCOL.search(name):
-        return True
-    if s.semantic_kind in _KEEP:
-        return False
-    if leaf and (_HTTP.search(name) or s.scope_name and "httpx" in s.scope_name):
-        return True
-    return leaf and _dur(s) in (0, None) and not s.attributes
+def _visible(spans, show_all: bool):
+    """In an agent trace drop noise spans entirely and hang their kept children on the nearest kept ancestor."""
+    if show_all or not any(map(is_agent_span, spans)):
+        return spans
+    parent = {s.span_id: s.parent_span_id for s in spans}
+    has_kid = set(parent.values())
+    noise = {s.span_id for s in spans if is_noise(s, s.span_id not in has_kid)}
+    out = []
+    for s in spans:
+        if s.span_id in noise:
+            continue
+        p, hops = s.parent_span_id, 0
+        while p in noise and hops < len(spans):
+            p, hops = parent[p], hops + 1
+        out.append(s if p == s.parent_span_id else replace(s, parent_span_id=p))
+    return out
 
 
-def _rows(spans) -> tuple[list[dict], int]:
+def _rows(spans, show_all: bool = False) -> tuple[list[dict], int]:
+    spans = _visible(spans, show_all)
     t0 = min((s.start_ns for s in spans if s.start_ns is not None), default=0)
     t1 = max((s.end_ns for s in spans if s.end_ns is not None), default=t0)
     total = max(t1 - t0, 1)
@@ -171,7 +173,7 @@ def _rows(spans) -> tuple[list[dict], int]:
             st = (s.start_ns if s.start_ns is not None else t0) - t0
             en = (s.end_ns if s.end_ns is not None else t0 + st) - t0
             g = pg + (i < len(items) - 1,) if depth else ()  # tree guides: does the line continue below?
-            rows.append(dict(span=s, depth=depth, sub=_sub(s), dur=_dur(s), has_kids=s.span_id in kids,
+            rows.append(dict(span=s, depth=depth, sub=_sub(s), label=_label(s), dur=_dur(s), has_kids=s.span_id in kids,
                              parent=parent, left=100 * st / total, guides=g, descendants=0, err_desc=0,
                              tok_in=0, tok_out=0, noise=is_noise(s, s.span_id not in kids),
                              width=max(100 * (en - st) / total, 0.5)))
@@ -264,10 +266,43 @@ def _span_ctx(trace_id: str, span_id: str, store: Store, standalone: bool = Fals
         "raw": flat_record(span, attrs, resource), "span_url": f"/traces/{trace_id}/spans/{span_id}",
         "message": attrs.get("logfire.msg") or span.name}
     stats = service_stats(store.service_spans(span.service_name))
-    ctx["stats"] = stats if stats["requests"] else None
+    ctx["stats"] = stats if stats["requests"] and (is_agent or is_agent_span(span)) else None
+    trace = store.get_trace(tid)
     if is_agent:
-        ctx.update(_agent_ctx(span, attrs, cj, store.get_trace(tid)))
+        ctx.update(_agent_ctx(span, attrs, cj, trace))
+    elif is_agent_span(span) and not is_noise(span, False) and (span.operation_name == "execute_tool" or span.semantic_kind == "tool"):
+        ctx["tool"] = _tool_ctx(span, attrs, content, trace, store)
     return ctx
+
+
+def _msg_sources(trace: list, store: Store) -> list:
+    """Message lists that may hold a tool call: agent all_messages first, then each chat span's input/output."""
+    out = []
+    for s in sorted(trace, key=lambda s: s.operation_name != "invoke_agent"):
+        if s.operation_name not in ("invoke_agent", "chat"):
+            continue
+        c = _loads(store.get_span_content(s.trace_id, s.span_id)) or {}
+        a = _loads(s.attributes) or {}
+        out += [m for m in (c.get("all_messages", a.get("pydantic_ai.all_messages")), c.get("input"), c.get("output")) if m]
+    return out
+
+
+def _tool_ctx(span, attrs: dict, content: dict, trace: list, store: Store) -> dict:
+    """Tool panel: own arguments/result, else paired from the conversation by call id, else by name + order."""
+    tc = (content.get("tool_calls") or [{}])[0] if isinstance(content, dict) else {}
+    args, result = tc.get("args"), _val(tc.get("result"))
+    name = attrs.get("gen_ai.tool.name") or _label(span)
+    if args is None or result is None:
+        call_id = attrs.get("gen_ai.tool.call.id")
+        mine = [t for t in trace if t.semantic_kind == "tool" or t.operation_name == "execute_tool"]
+        nth = sum(1 for t in mine if t.start_ns <= span.start_ns and t.span_id != span.span_id and _label(t) == _label(span)) if not call_id else 0
+        for src in _msg_sources(trace, store):
+            p = pair_tool_call(src, call_id, name, nth)
+            if p:
+                args = p["args"] if args is None else args
+                result = p["result"] if result is None else result
+                break
+    return {"name": name, "args": args, "result": result, "call_id": attrs.get("gen_ai.tool.call.id")}
 
 
 _RESTORE = {"all_messages": "pydantic_ai.all_messages", "system": "gen_ai.system_instructions",
@@ -304,6 +339,10 @@ def _agent_ctx(span, attrs: dict, raw: dict, trace: list) -> dict:
         if t.semantic_kind == "llm":
             llm.append(t)
         stack.extend(kids.get(t.span_id, []))
+    failed = {a.get("gen_ai.tool.call.id") for x in trace if x.error and "gen_ai.tool.call.id" in (x.attributes or "")
+              for a in [_loads(x.attributes) or {}]}
+    for c in cards:
+        c["err"] = c["kind"] == "tool" and c.get("id") in failed
     return {"cards": cards, "metrics": usage(span, attrs, llm), "full_attrs": full,
             "args_full": {k: v for k, v in full.items() if not k.startswith(("logfire.", "otel."))}}
 

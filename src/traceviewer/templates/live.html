@@ -14,7 +14,7 @@
     <label>Service <select id="f-svc"><option value="">All services</option>
       {% for s in services %}<option>{{ s }}</option>{% endfor %}</select></label>
     <label class="chk"><input type="checkbox" id="f-err"> Errors only</label>
-    <label class="chk"><input type="checkbox" id="f-noise"> Hide protocol noise</label></div></details>
+    <label class="chk"><input type="checkbox" id="f-all"> Show all spans (incl. HTTP/MCP)</label></div></details>
 </div>
 <div class="hist" id="hist"><svg id="hist-svg" viewBox="0 0 1000 56" preserveAspectRatio="none" role="img" aria-label="Spans over time"></svg>
   <div class="hist-y"><span id="hist-max">0</span><span>0</span></div><div class="hist-x" id="hist-x"></div></div>

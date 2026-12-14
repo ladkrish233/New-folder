@@ -39,12 +39,12 @@ ATTRS = json.dumps({"exception.type": "ValueError", "exception.message": "boom",
 def client(tmp_path):
     store = Store(tmp_path / "t.db")
     store.upsert_spans([
-        span(1, 1, name="root1"),
+        span(1, 1, name="root1", semantic_kind="agent"),
         span(1, 2, parent=1, name="llm call", model="gpt-x", tokens_in=11, tokens_out=22,
              cost=0.5, content=CONTENT, semantic_kind="llm"),
         span(1, 3, parent=1, name="tool", error=True, attributes=ATTRS),
         span(1, 4, parent=2, name="nested"),
-        span(2, 5, name="root2", service_name="svc-b"),
+        span(2, 5, name="root2", service_name="svc-b", semantic_kind="agent"),
     ])
     yield TestClient(create_app(Config(db_path=str(tmp_path / "t.db")), store=store))
     store.close()
@@ -184,41 +184,61 @@ def test_session_embed_of_a_conversation_without_traces_waits_for_them(session_c
     assert r.status_code == 200 and "No trace yet" in r.text
 
 
-def _s(name, **kw):
-    return Span(trace_id=tid(9), span_id=sid(kw.pop("i", 1)), name=name, start_ns=0, end_ns=kw.pop("end", 5), **kw)
-
-
-@pytest.mark.parametrize("name,kw,leaf,noise", [
-    ("MCP send server/discover", {}, True, True),
-    ("tools/list", {"semantic_kind": "tool"}, True, True),
-    ("notifications/initialized", {}, True, True),
-    ("POST", {}, True, True),
-    ("POST", {"semantic_kind": "llm"}, True, False),
-    ("POST", {}, False, False),
-    ("invoke_agent Test", {"semantic_kind": "agent"}, False, False),
-    ("MCP send tools/list", {"error": True}, True, False),
-    ("tools/list", {"attributes": '{"gen_ai.tool.name":"x"}'}, True, False),
-    ("plumbing", {"end": 0}, True, True),
-    ("plumbing", {"end": 0, "attributes": '{"a":1}'}, True, False),
-    ("compact_messages", {}, True, False),
-])
-def test_is_noise(name, kw, leaf, noise):
-    from traceviewer.ui import is_noise
-    assert is_noise(_s(name, **kw), leaf) is noise
-
-
-def test_noise_spans_are_plain_children_in_the_collapsed_trace(tmp_path):
+def test_noise_spans_are_absent_and_kept_children_promoted_unless_show_all(tmp_path):
     store = Store(tmp_path / "n.db")
     store.upsert_spans([
         span(1, 1, name="invoke_agent", semantic_kind="agent", session_id="c"),
         span(1, 2, parent=1, name="MCP send tools/list", session_id="c"),
         span(1, 3, parent=2, name="chat x", semantic_kind="llm", session_id="c"),
-    ])
+        span(1, 4, parent=1, name="GET", session_id="c"),
+        span(2, 5, name="PUT", session_id="d"),
+        span(3, 6, name="GET /health", session_id="e")])
     c = TestClient(create_app(Config(db_path=str(tmp_path / "n.db")), store=store))
     html = c.get("/sessions/c/embed").text
-    assert "hidden span" not in html and html.count('data-noise="true"') == 1
-    assert 'class="box" data-n="2"' in html  # root counts every descendant
-    assert f'data-parent="{sid(2).hex()}"' in html and 'id="f-noise"' in html  # nested under the noise span
+    assert "MCP send" not in html and ">GET<" not in html and "data-noise" not in html
+    assert 'class="box" data-n="1"' in html and f'data-parent="{sid(1).hex()}"' in html  # chat promoted under the agent
+    assert 'id="f-all"' in html and "Show all spans" in html
+    full = c.get("/sessions/c/embed?all=1").text
+    assert "MCP send tools/list" in full and ">GET<" in full and full.count('data-noise="true"') == 2
+    assert "PUT" not in c.get("/").text and "GET /health" not in c.get("/").text  # standalone non-agent traces vanish
+    assert "PUT" in c.get("/?all=1").text
+    assert "PUT" in c.get(f"/traces/{tid(2).hex()}").text  # a direct link still renders (no agent span: nothing hidden)
+    store.close()
+
+
+def test_tool_rows_read_as_the_tool_name_with_a_tool_pill(tmp_path):
+    store = Store(tmp_path / "tl.db")
+    store.upsert_spans([
+        span(1, 1, name="invoke_agent Test", semantic_kind="agent", operation_name="invoke_agent"),
+        span(1, 2, parent=1, name="execute_tool list_reminders", semantic_kind="tool", operation_name="execute_tool")])
+    c = TestClient(create_app(Config(db_path=str(tmp_path / "tl.db")), store=store))
+    html = c.get("/").text
+    assert ">list_reminders</a>" in html and "execute_tool list_reminders<" not in html and 'class="pill tool"' in html
+    assert f'data-auto="{sid(1).hex()}"' in c.get(f"/traces/{tid(1).hex()}").text  # one agent run: auto-select it
+    store.close()
+
+
+def test_tool_panel_shows_name_args_result_error_and_pairs_from_the_conversation(tmp_path):
+    msgs = json.dumps([
+        {"role": "assistant", "parts": [{"type": "tool_call", "id": "c9", "name": "list_checkins", "arguments": '{"user": "k"}'}]},
+        {"role": "user", "parts": [{"type": "tool_call_response", "id": "c9", "name": "list_checkins", "result": '{"items": [1, 2]}'}]}])
+    store = Store(tmp_path / "tp.db")
+    store.upsert_spans([
+        span(1, 1, name="invoke_agent Test", semantic_kind="agent", operation_name="invoke_agent",
+             content=json.dumps({"all_messages": msgs})),
+        span(1, 2, parent=1, name="execute_tool list_checkins", semantic_kind="tool", operation_name="execute_tool", error=True,
+             attributes=json.dumps({"gen_ai.tool.call.id": "c9", "gen_ai.tool.name": "list_checkins",
+                                    "exception.type": "KeyError", "exception.stacktrace": "Traceback: kaboom"})),
+        span(1, 3, parent=1, name="execute_tool own", semantic_kind="tool", operation_name="execute_tool",
+             content=json.dumps({"tool_arguments": '{"a": 1}', "tool_result": "plain text"}))])
+    c = TestClient(create_app(Config(db_path=str(tmp_path / "tp.db")), store=store))
+    html = c.get(f"/traces/{tid(1).hex()}/spans/{sid(2).hex()}/fragment").text
+    assert "list_checkins" in html and "Arguments" in html and "&#34;user&#34;" in html and "items" in html
+    assert "KeyError" in html and "Traceback: kaboom" in html and 'class="tabs"' not in html
+    own = c.get(f"/traces/{tid(1).hex()}/spans/{sid(3).hex()}/fragment").text
+    assert "plain text" in own and "&#34;a&#34;" in own
+    chat = c.get(f"/traces/{tid(1).hex()}/spans/{sid(1).hex()}/fragment").text
+    assert 'class="tcard err"' in chat  # the failed tool span marks its card
     store.close()
 
 
@@ -255,7 +275,8 @@ def test_agent_span_tabs_cards_metrics_raw_and_service_card(agent_client):
     assert "Exception Traceback" not in html
     assert html.index("System") < html.index("refund policy?") < html.index("Thinking") < html.index("search_knowledge") < html.index("30 days") < html.index("Thirty days.")
     assert "Input tokens" in html and "$0.010000" in html and "Search keys and values" in html
-    assert "Latest error" in html and "4 items" in html and 'data-view="py"' in html
+    assert "Operations" in html and "chat m" in html and "boom" not in html.split("Operations")[1].split("</table>")[0]
+    assert "4 items" in html and 'data-view="py"' in html
     # invariant: pages without the fragment never carry span content
     assert "refund policy?" not in agent_client.get("/").text
     assert "refund policy?" not in agent_client.get(f"/traces/{tid(9).hex()}").text

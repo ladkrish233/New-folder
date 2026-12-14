@@ -133,7 +133,7 @@ def test_ingested_trace_is_tree_classified_tokened_and_rendered(env, kind, gz):
 
     # and the tool call with args and result
     html = env.get(f"/traces/{tid}/spans/{TOOL.hex()}").text
-    assert "Tool calls" in html and "Paris" in html and "22C sunny" in html
+    assert "Arguments" in html and "Result" in html and "Paris" in html and "22C sunny" in html and "get_weather" in html
 
 
 def test_duplicate_and_late_spans_and_session_precedence(env):
@@ -158,7 +158,7 @@ def test_error_span_is_flagged_and_filterable(env):
         "exception.type": "ValueError", "exception.message": "kaput"})))
     summary = env.get(f"/api/traces/{T2.hex()}").json()["summary"]
     assert summary["error_count"] == 1
-    page = env.get("/").text  # errors-only is a client-side filter over per-trace error counts
+    page = env.get("/?all=1").text  # a non-agent trace shows only with all=1; errors-only is a client-side filter over per-trace error counts
     assert "boom" in page and 'data-errors="1"' in page and 'data-errors="0"' in page
     assert "kaput" in env.get(f"/traces/{T2.hex()}/spans/{BAD.hex()}").text
 

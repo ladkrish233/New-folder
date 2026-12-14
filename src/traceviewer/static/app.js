@@ -3,7 +3,7 @@
   var $ = function (id) { return document.getElementById(id); };
   var frame = $("frame"), views = $("views");
   if (!frame) return;
-  var open = {}, selected = null, query = "", noNoise = false, errOnly = false, svc = "", range = 0, live = true;
+  var open = {}, selected = null, query = "", showAll = /[?&]all=1/.test(location.search), errOnly = false, svc = "", range = 0, live = true;
   var q = $("q"), tree = function () { return $("tree"); };
   var expandAll = function () { return !!tree().hasAttribute("data-expand"); };
   var rangeEl = $("range");
@@ -16,7 +16,6 @@
   // Group-level filters (range, service, errors); row-level: search, collapse, noise.
   function layout() {
     var t = tree(), now = Date.now(), cut = range ? now - range * 1000 : 0, hide = {};
-    t.classList.toggle("nonoise", noNoise);
     var shown = 0, total = 0;
     t.querySelectorAll(".grp").forEach(function (g) {
       var ok = (!cut || +g.dataset.ts >= cut) && (!svc || g.dataset.svcs.split("|").indexOf(svc) >= 0) && (!errOnly || +g.dataset.errors > 0);
@@ -68,10 +67,10 @@
   var host = views.closest(".center"); host.scrollTop = host.scrollHeight;
   if (q) q.addEventListener("input", function () { query = q.value.trim().toLowerCase(); layout(); });
   if (rangeEl) rangeEl.addEventListener("change", function () { range = +rangeEl.value; layout(); });
-  var fs = $("f-svc"), fe = $("f-err"), fn = $("f-noise");
+  var fs = $("f-svc"), fe = $("f-err"), fa = $("f-all");
   if (fs) fs.addEventListener("change", function () { svc = fs.value; layout(); });
   if (fe) fe.addEventListener("change", function () { errOnly = fe.checked; layout(); });
-  if (fn) fn.addEventListener("change", function () { noNoise = fn.checked; layout(); });
+  if (fa) { fa.checked = showAll; fa.addEventListener("change", function () { showAll = fa.checked; refresh(); }); }
   var col = $("collapse"); if (col) col.addEventListener("click", function () { open = {}; rows().forEach(function (r) { open[r.dataset.id] = false; }); layout(); });
   var lv = $("live"); if (lv) lv.addEventListener("click", function () { live = !live; lv.setAttribute("aria-pressed", String(live)); $("live-t").textContent = live ? "Disconnect" : "Connect"; });
   addEventListener("keydown", function (e) {
@@ -149,18 +148,20 @@
   function end() { if (!drag) return; drag = null; frame.classList.remove("dragging"); try { localStorage.setItem(KEY, String(width)); } catch (e) {} }
   handle.addEventListener("pointerup", end); handle.addEventListener("pointercancel", end);
 
-  // Live: swap the list in place every 3s so collapse state, filters, selection and scroll survive.
-  if (!tree().hasAttribute("data-poll")) return;
+  var au = tree().getAttribute("data-auto"), arow = au && tree().querySelector('.row[data-id="' + au + '"]');
+  if (arow) show(arow); // one agent run in this trace: open its chat straight away
+  // Swap the list in place so collapse state, filters, selection and scroll survive. showAll rides on ?all=1.
   var busy = false;
-  setInterval(function () {
-    if (!live || document.hidden || busy) return;
-    busy = true;
-    fetch(location.href, { cache: "no-store" }).then(function (r) { return r.ok ? r.text() : Promise.reject(); }).then(function (h) {
+  function refresh() {
+    if (busy) return; busy = true;
+    var u = new URL(location.href); if (showAll) u.searchParams.set("all", "1"); else u.searchParams.delete("all");
+    fetch(u.href, { cache: "no-store" }).then(function (r) { return r.ok ? r.text() : Promise.reject(); }).then(function (h) {
       var nt = new DOMParser().parseFromString(h, "text/html").getElementById("tree"), cur = tree();
       if (!nt || nt.innerHTML === cur.innerHTML) return;
       var atEnd = host.scrollHeight - host.scrollTop - host.clientHeight < 40;
       cur.innerHTML = nt.innerHTML; layout();
       if (atEnd) host.scrollTop = host.scrollHeight;
     }).catch(function () {}).then(function () { busy = false; });
-  }, 3000);
+  }
+  if (tree().hasAttribute("data-poll")) setInterval(function () { if (live && !document.hidden) refresh(); }, 3000);
 })();

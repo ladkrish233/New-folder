@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import re
 from datetime import datetime, timezone
 from typing import Any
 
@@ -55,7 +56,7 @@ def conversation(all_messages: Any, system: Any = None, final: Any = None) -> li
             elif t == "tool_call":
                 r = results.get(p.get("id"))
                 used.add(p.get("id"))
-                cards.append({"kind": "tool", "name": p.get("name") or "tool", "args": _val(p.get("arguments")),
+                cards.append({"kind": "tool", "id": p.get("id"), "name": p.get("name") or "tool", "args": _val(p.get("arguments")),
                               "result": _val(r.get("result")) if r else None, "has_result": r is not None})
             elif t == "tool_call_response" and p.get("id") not in used and not any(
                     q.get("id") == p.get("id") for x in msgs for q in x.get("parts") or []
@@ -68,14 +69,58 @@ def conversation(all_messages: Any, system: Any = None, final: Any = None) -> li
     return cards
 
 
+AGENT_OPS = ("invoke_agent", "chat", "execute_tool", "embeddings", "text_completion", "generate_content", "create_agent")
+AGENT_KINDS = ("agent", "llm", "tool", "retriever", "embedding")
+
+
+def is_agent_span(s) -> bool:
+    """The one agent-relevance rule: agent/llm/tool/retriever/embedding work, not HTTP or protocol plumbing."""
+    return s.operation_name in AGENT_OPS or s.semantic_kind in AGENT_KINDS
+
+
+_PROTOCOL = re.compile(r"^(MCP |initialize\b|notifications/|tools/|resources/|prompts/|server/|completion/|"
+                       r"logging/|sampling/|roots/|ping$)")
+_HTTP = re.compile(r"^(GET|POST|PUT|PATCH|DELETE|HEAD|OPTIONS)\b")
+
+
+def is_noise(s, leaf: bool) -> bool:
+    """The one noise rule: JSON-RPC/MCP protocol, plain HTTP spans, bare zero-duration leaves. Never errors,
+    never spans carrying gen_ai attributes or agent work (unless the name is protocol)."""
+    if s.error or "gen_ai." in (s.attributes or ""):
+        return False
+    name = s.name or ""
+    if _PROTOCOL.search(name):
+        return True
+    if is_agent_span(s):
+        return False
+    if _HTTP.search(name) or leaf and s.scope_name and "httpx" in s.scope_name:
+        return True
+    return leaf and (s.end_ns is None or s.start_ns is None or s.end_ns == s.start_ns) and not s.attributes
+
+
+def pair_tool_call(messages: Any, call_id: str | None = None, name: str | None = None, nth: int = 0) -> dict | None:
+    """Find a tool call in a pydantic_ai/gen_ai message list by id (else the nth call of that name) and
+    return its parsed arguments and paired result."""
+    msgs = _loads(messages)
+    parts = [p for m in msgs if isinstance(m, dict) for p in m.get("parts") or [] if isinstance(p, dict)] \
+        if isinstance(msgs, list) else []
+    calls = [p for p in parts if p.get("type") == "tool_call" and (p.get("id") == call_id if call_id else p.get("name") == name)]
+    if nth >= len(calls):
+        return None
+    c = calls[nth]
+    r = next((p for p in parts if p.get("type") == "tool_call_response" and c.get("id") and p.get("id") == c["id"]), None)
+    return {"args": _val(c.get("arguments")), "result": _val(r.get("result")) if r else None}
+
+
 def _pct(sorted_vals: list[int], q: float) -> int:
     return sorted_vals[min(len(sorted_vals) - 1, int(len(sorted_vals) * q))] if sorted_vals else 0
 
 
 def service_stats(spans: list) -> dict:
-    """Requests, error rate, p50/p95 latency and a per-span-name operations table."""
+    """Agent-only requests, error rate, p50/p95 latency and a per-operation table (invoke_agent/chat/execute_tool)."""
     def dur(s):
         return (s.end_ns - s.start_ns) if s.end_ns is not None and s.start_ns is not None else 0
+    spans = [s for s in spans if is_agent_span(s) and not is_noise(s, False)]
     by: dict[str, list] = {}
     for s in spans:
         by.setdefault(s.name or "(unnamed)", []).append(s)

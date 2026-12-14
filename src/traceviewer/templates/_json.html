@@ -9,3 +9,5 @@
 {%- elif v is sameas false -%}<span class="jn">{{ 'False' if py else 'false' }}</span>
 {%- else -%}<span class="jv">{{ v }}</span>{%- endif -%}
 {%- endmacro %}
+
+{% macro resultview(v) -%}{%- if v is string -%}<pre>{{ v }}</pre>{%- else -%}{{ tree(v, false, 1) }}{%- endif -%}{%- endmacro %}

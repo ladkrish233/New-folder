@@ -2,7 +2,7 @@
 
 import json
 
-from traceviewer.agentrun import conversation, service_stats, usage
+from traceviewer.agentrun import conversation, is_agent_span, is_noise, pair_tool_call, service_stats, usage
 from traceviewer.models import Span
 
 MSGS = [
@@ -32,8 +32,9 @@ def test_final_result_appended_when_missing_and_bad_input_is_empty():
     assert conversation("not json") == [] and conversation(None) == []
 
 
-def _s(n, name, dur, err=False, svc="a"):
-    return Span(trace_id=b"t", span_id=bytes([n]), name=name, start_ns=0, end_ns=dur, error=err, service_name=svc)
+def _s(n, name, dur, err=False, svc="a", **kw):
+    return Span(trace_id=b"t", span_id=bytes([n]), name=name, start_ns=0, end_ns=dur, error=err, service_name=svc,
+                **{"semantic_kind": "agent", **kw})
 
 
 def test_service_stats_counts_errors_percentiles_and_operations():
@@ -45,6 +46,60 @@ def test_service_stats_counts_errors_percentiles_and_operations():
     ops = {o["name"]: o for o in st["ops"]}
     assert ops["op"]["count"] == 100 and ops["bad"]["error_pct"] == 100
     assert ops["bad"]["latest_error"] == bytes([200]).hex() and ops["op"]["example"]
+
+
+def test_service_stats_counts_agent_operations_only():
+    spans = [_s(1, "invoke_agent A", 10, operation_name="invoke_agent"), _s(2, "chat m", 20, semantic_kind="llm"),
+             _s(3, "execute_tool t", 30, err=True, semantic_kind="tool"),
+             _s(4, "PUT", 99, semantic_kind="other"), _s(5, "MCP send tools/list", 99, semantic_kind="other"),
+             _s(6, "tools/list", 99, semantic_kind="tool")]
+    st = service_stats(spans)
+    assert st["requests"] == 3 and st["errors"] == 1 and st["p95_ns"] == 30
+    assert sorted(o["name"] for o in st["ops"]) == ["chat m", "execute_tool t", "invoke_agent A"]
+
+
+def _x(name, **kw):
+    return Span(trace_id=b"t", span_id=b"\x01", name=name, start_ns=0, end_ns=kw.pop("end", 5), **kw)
+
+
+def test_is_agent_span_by_operation_or_kind():
+    assert is_agent_span(_x("x", operation_name="execute_tool"))
+    assert is_agent_span(_x("x", semantic_kind="retriever"))
+    assert not is_agent_span(_x("PUT", semantic_kind="other"))
+    assert not is_agent_span(_x("x"))
+
+
+import pytest  # noqa: E402
+
+
+@pytest.mark.parametrize("name,kw,leaf,noise", [
+    ("MCP send server/discover", {}, True, True),
+    ("MCP send tools/call get_messages", {}, False, True),
+    ("tools/list", {"semantic_kind": "tool"}, True, True),
+    ("notifications/initialized", {}, True, True),
+    ("initialize", {}, True, True),
+    ("POST", {}, True, True),
+    ("GET", {}, False, True),  # a plain HTTP span goes even with children: they are promoted
+    ("HEAD", {}, True, True),
+    ("POST", {"semantic_kind": "llm"}, True, False),
+    ("invoke_agent Test", {"semantic_kind": "agent"}, False, False),
+    ("execute_tool x", {"operation_name": "execute_tool"}, True, False),
+    ("MCP send tools/list", {"error": True}, True, False),
+    ("GET", {"error": True}, True, False),
+    ("tools/list", {"attributes": '{"gen_ai.tool.name":"x"}'}, True, False),
+    ("plumbing", {"end": 0}, True, True),
+    ("plumbing", {"end": 0, "attributes": '{"a":1}'}, True, False),
+    ("compact_messages", {}, True, False),
+])
+def test_is_noise(name, kw, leaf, noise):
+    assert is_noise(_x(name, **kw), leaf) is noise
+
+
+def test_pair_tool_call_by_id_then_by_name_and_occurrence():
+    assert pair_tool_call(MSGS, "c1") == {"args": {"query": "refund"}, "result": "30 days"}
+    assert pair_tool_call(MSGS, None, "search_knowledge") == {"args": {"query": "refund"}, "result": "30 days"}
+    assert pair_tool_call(MSGS, "zzz") is None and pair_tool_call(MSGS, None, "search_knowledge", 1) is None
+    assert pair_tool_call("garbage", "c1") is None
 
 
 def test_usage_prefers_aggregated_on_agent_and_sums_cost_per_model():
