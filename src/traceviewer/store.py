@@ -245,7 +245,8 @@ class Store:
         parent = Path(self.db_path).parent
         if str(parent):
             parent.mkdir(parents=True, exist_ok=True)
-        conn = sqlite3.connect(self.db_path, timeout=5.0, isolation_level=None)
+        conn = sqlite3.connect(self.db_path, timeout=5.0, isolation_level=None,
+                               check_same_thread=False)  # FastAPI threadpool reads
         conn.row_factory = sqlite3.Row
         conn.execute("PRAGMA journal_mode=WAL")
         conn.execute("PRAGMA synchronous=NORMAL")
