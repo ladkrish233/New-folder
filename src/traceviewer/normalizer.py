@@ -7,6 +7,7 @@ import json
 import re
 from typing import Any
 
+from .frameworks import adapt
 from .models import Span
 
 _OPS = {
@@ -109,18 +110,23 @@ def normalize_span(span: Span, raw: Any) -> Span:
     for k, field in _CONTENT_KEYS.items():
         if k in attrs:
             content[field] = _content_value(attrs.pop(k))
-    span.semantic_kind = _kind(attrs, span.name or "")
+    fw, span.semantic_kind = adapt(attrs, _kind(attrs, span.name or ""))  # LangChain routes: payloads -> content
+    content.update(fw)
     op = attrs.get("gen_ai.operation.name")
     span.operation_name = op if isinstance(op, str) else None
-    model = attrs.get("gen_ai.response.model") or attrs.get("gen_ai.request.model")
+    model = attrs.get("gen_ai.response.model") or attrs.get("gen_ai.request.model") or attrs.get("llm.model_name")
     span.model = model if isinstance(model, str) else None
     # Leaf usage only; gen_ai.aggregated_usage.* stays in attributes, never promoted.
-    span.tokens_in = _tokens(attrs.get("gen_ai.usage.input_tokens", attrs.get("gen_ai.usage.prompt_tokens")))
-    span.tokens_out = _tokens(attrs.get("gen_ai.usage.output_tokens", attrs.get("gen_ai.usage.completion_tokens")))
+    span.tokens_in = _tokens(attrs.get("gen_ai.usage.input_tokens", attrs.get("gen_ai.usage.prompt_tokens", attrs.get("llm.token_count.prompt"))))
+    span.tokens_out = _tokens(attrs.get("gen_ai.usage.output_tokens", attrs.get("gen_ai.usage.completion_tokens", attrs.get("llm.token_count.completion"))))
     span.cost = _cost(span.model, span.tokens_in, span.tokens_out)
     span.attributes = json.dumps(attrs)
     span.content = json.dumps(content) if content else None
     return span
+
+
+_SESSION_KEYS = ("gen_ai.conversation.id", "session.id", "traceloop.association.properties.session_id",
+                 "langsmith.metadata.session_id", "langsmith.metadata.thread_id")
 
 
 def resolve_sessions(spans: list[Span]) -> list[Span]:
@@ -144,7 +150,7 @@ def resolve_sessions(spans: list[Span]) -> list[Span]:
         order = sorted(group, key=lambda s: (depth(s), s.start_ns or 0))
         attrs = {s.span_id: json.loads(s.attributes or "{}") for s in order}
         sid = None
-        for key in ("gen_ai.conversation.id", "session.id"):
+        for key in _SESSION_KEYS:
             sid = next((attrs[s.span_id][key] for s in order if attrs[s.span_id].get(key)), None)
             if sid:
                 break

@@ -279,7 +279,7 @@ def _msg_sources(trace: list, store: Store) -> list:
     """Message lists that may hold a tool call: agent all_messages first, then each chat span's input/output."""
     out = []
     for s in sorted(trace, key=lambda s: s.operation_name != "invoke_agent"):
-        if s.operation_name not in ("invoke_agent", "chat"):
+        if s.operation_name not in ("invoke_agent", "chat") and s.semantic_kind not in ("agent", "llm"):
             continue
         c = _loads(store.get_span_content(s.trace_id, s.span_id)) or {}
         a = _loads(s.attributes) or {}
@@ -291,7 +291,7 @@ def _tool_ctx(span, attrs: dict, content: dict, trace: list, store: Store) -> di
     """Tool panel: own arguments/result, else paired from the conversation by call id, else by name + order."""
     tc = (content.get("tool_calls") or [{}])[0] if isinstance(content, dict) else {}
     args, result = tc.get("args"), _val(tc.get("result"))
-    name = attrs.get("gen_ai.tool.name") or _label(span)
+    name = attrs.get("gen_ai.tool.name") or attrs.get("tool.name") or _label(span)
     if args is None or result is None:
         call_id = attrs.get("gen_ai.tool.call.id")
         mine = [t for t in trace if t.semantic_kind == "tool" or t.operation_name == "execute_tool"]
@@ -341,8 +341,9 @@ def _agent_ctx(span, attrs: dict, raw: dict, trace: list) -> dict:
         stack.extend(kids.get(t.span_id, []))
     failed = {a.get("gen_ai.tool.call.id") for x in trace if x.error and "gen_ai.tool.call.id" in (x.attributes or "")
               for a in [_loads(x.attributes) or {}]}
+    failed_names = {x.name for x in trace if x.error and x.semantic_kind == "tool"}  # routes without call ids on tool spans
     for c in cards:
-        c["err"] = c["kind"] == "tool" and c.get("id") in failed
+        c["err"] = c["kind"] == "tool" and (c.get("id") in failed or c.get("name") in failed_names)
     return {"cards": cards, "metrics": usage(span, attrs, llm), "full_attrs": full,
             "args_full": {k: v for k, v in full.items() if not k.startswith(("logfire.", "otel."))}}
 

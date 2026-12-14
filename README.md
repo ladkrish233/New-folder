@@ -41,6 +41,22 @@ Then open the UI at <http://localhost:8080> and trigger an agent run — your
 traces appear in the list. Any OTel-instrumented framework works unchanged:
 just set the endpoint and its existing spans flow in.
 
+## Framework support
+
+Tested with a fake chat model (no API keys) driving a LangGraph `create_agent` that calls two tools
+(`list_reminders` ok, `list_checkins` failing), langchain 1.6 / langgraph 1.3, Dec 2026. Fixtures are real captured spans
+(`tests/langchain_fixtures.json`).
+
+| Route (package) | Ran | Works | Does not |
+|---|---|---|---|
+| OpenInference (`openinference-instrumentation-langchain` 0.1.93) | yes | Kinds, session (`session.id`), tokens (`llm.token_count.*`), LLM messages with tool calls, agent-run conversation on the root span, tool args paired from the LLM call, errors | Tool span `input.value` is a bare string (`ana`), so args come from the conversation; no system prompt card on the agent run; no exception message |
+| Traceloop / OpenLLMetry (`opentelemetry-instrumentation-langchain` 0.64.0) | yes | `gen_ai.*` kinds, session (`gen_ai.conversation.id`), tokens, tool args/result (`traceloop.entity.*`), agent-run conversation, errors | Chat spans carry no messages and model is `unknown` (no content emitted for the fake model); `create_agent` is its own trace; older `gen_ai.prompt.N.*` flat keys not tested |
+| LangSmith OTel export (`langsmith[otel]` 0.16.12, `LANGSMITH_OTEL_ENABLED`) | yes | Kinds, session (`langsmith.metadata.session_id`/`thread_id`), tokens, LLM messages, tool args/result, agent-run conversation | Failed tool spans carry no exception message |
+| Any route, failed run | yes | Error flags and badges | A run that raises has no output, so its root shows no conversation |
+| LangChain's own OTel callback | no | | Nothing official found on PyPI today; not tested |
+
+Real model providers, streaming, and Python agents not built on LangGraph were not tested (model name/cost come from `gen_ai.*`/`llm.model_name`; cost uses the built-in price table only).
+
 ## Configuration
 
 All configuration is via environment variables (no config file).

@@ -178,8 +178,12 @@ def usage(span, attrs: dict, llm_spans: list) -> dict:
         m["output"] += s.tokens_out or 0
         if c is not None:
             m["cost"] = (m["cost"] or 0) + c
-    return {"input": g("input_tokens", "prompt_tokens") if g("input_tokens", "prompt_tokens") is not None else span.tokens_in,
-            "output": g("output_tokens", "completion_tokens") if g("output_tokens", "completion_tokens") is not None else span.tokens_out,
+    # An agent span with no own usage (LangChain routes) sums its llm descendants.
+    own = span.semantic_kind != "agent"
+    tin = span.tokens_in if own or span.tokens_in is not None else sum(m["input"] for m in models.values()) or None
+    tout = span.tokens_out if own or span.tokens_out is not None else sum(m["output"] for m in models.values()) or None
+    return {"input": g("input_tokens", "prompt_tokens") if g("input_tokens", "prompt_tokens") is not None else tin,
+            "output": g("output_tokens", "completion_tokens") if g("output_tokens", "completion_tokens") is not None else tout,
             "cache_read": g("cache_read.input_tokens", "details.cache_read_tokens"),
             "cache_write": g("cache_creation.input_tokens", "details.cache_write_tokens"),
             "thinking": g("details.reasoning_tokens"), "cost": cost, "models": list(models.values())}
