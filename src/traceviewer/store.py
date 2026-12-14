@@ -115,6 +115,25 @@ CREATE TABLE IF NOT EXISTS jobs (
 );
 CREATE INDEX IF NOT EXISTS idx_jobs_project ON jobs (project_id, created_at);
 CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT) WITHOUT ROWID;
+CREATE TABLE IF NOT EXISTS datasets (
+    id INTEGER PRIMARY KEY,
+    project_id INTEGER NOT NULL,
+    name TEXT NOT NULL,
+    description TEXT NOT NULL DEFAULT '',
+    created_at INTEGER NOT NULL,
+    UNIQUE (project_id, name)
+);
+CREATE TABLE IF NOT EXISTS dataset_items (
+    id INTEGER PRIMARY KEY,
+    dataset_id INTEGER NOT NULL REFERENCES datasets(id),
+    trace_id BLOB,
+    span_id BLOB,
+    input TEXT,
+    expected_output TEXT,
+    metadata TEXT,
+    created_at INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_items_dataset ON dataset_items (dataset_id, id);
 """
 
 COMPRESS_MIN = 256  # below this the zlib header costs more than it saves
@@ -830,6 +849,8 @@ class Store:
         shutil.rmtree(self.spans_dir / str(int(project_id)), ignore_errors=True)
         with self.catalog() as c:
             c.execute("DELETE FROM partitions WHERE project_id = ?", (project_id,))
+            c.execute("DELETE FROM dataset_items WHERE dataset_id IN (SELECT id FROM datasets WHERE project_id = ?)", (project_id,))
+            c.execute("DELETE FROM datasets WHERE project_id = ?", (project_id,))
 
     def cleanup(self, retention_days: int | None = None, max_bytes: int | None = None, now_ms: int | None = None,
                 retention_error_days: int | None = None, min_idle_s: float = IDLE_S) -> int:

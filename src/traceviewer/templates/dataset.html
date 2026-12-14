@@ -1,0 +1,16 @@
+{% extends "base.html" %}{% block title %}{{ ds.name }} - Datasets{% endblock %}
+{% block body %}<section class="pane">
+<p><a href="{{ base }}/datasets{{ tq }}">&larr; Datasets</a></p>
+<div class="dhead"><h1>{{ ds.name }}</h1><span class="muted">{{ ds.items }} item{{ '' if ds.items == 1 else 's' }}</span><span class="grow"></span>
+  <a class="btnlink" href="{{ base }}/api/datasets/{{ ds.id }}/export?format=json{% if scope.token %}&amp;token={{ scope.token }}{% endif %}">Export JSON</a>
+  <a class="btnlink" href="{{ base }}/api/datasets/{{ ds.id }}/export?format=csv{% if scope.token %}&amp;token={{ scope.token }}{% endif %}">Export CSV</a>
+  {% if can_admin %}<form method="post" action="{{ base }}/datasets/{{ ds.id }}/delete" class="inline" data-confirm="Delete dataset {{ ds.name }} and its items?"><input type="hidden" name="csrf" value="{{ csrf }}"><button class="danger" type="submit">Delete</button></form>{% endif %}</div>
+{% if ds.description %}<p class="muted">{{ ds.description }}</p>{% endif %}
+{% for it in items %}<form method="post" action="{{ base }}/datasets/{{ ds.id }}/items/{{ it.id }}/edit" class="ditem"><input type="hidden" name="csrf" value="{{ csrf }}">
+  <div class="muted small">#{{ it.id }}{% if it.trace_id %} &middot; <a class="mono" href="{{ base }}/traces/{{ it.trace_id }}?all=1{% if scope.token %}&amp;token={{ scope.token }}{% endif %}">trace &hellip;{{ it.trace_id[-6:] }}</a>{% endif %}</div>
+  <div class="cols"><label>Input<textarea name="input" rows="5"{% if not can_write %} readonly{% endif %}>{{ it.input|showval }}</textarea></label>
+  <label>Expected output<textarea name="expected_output" rows="5"{% if not can_write %} readonly{% endif %}>{{ it.expected_output|showval }}</textarea></label></div>
+  {% if can_write %}<div class="acts"><button type="submit">Save</button>
+  <button type="submit" formaction="{{ base }}/datasets/{{ ds.id }}/items/{{ it.id }}/delete" class="danger" data-confirm-btn>Delete item</button></div>{% endif %}</form>
+{% else %}<p class="muted">No items yet. Open a trace and use "Add to dataset".</p>{% endfor %}
+</section>{% endblock %}

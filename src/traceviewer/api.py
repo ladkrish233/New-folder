@@ -7,10 +7,11 @@ from datetime import datetime, timezone
 from typing import Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
-from fastapi.responses import FileResponse
+from fastapi.responses import FileResponse, Response
 from pydantic import BaseModel
 
-from .auth import Scope, resolve_scope, writer_scope
+from . import datasets
+from .auth import Scope, need, resolve_scope, writer_scope
 from .models import SessionSummary, Span, TraceFilter, TraceSummary
 from .store import Store
 
@@ -284,6 +285,85 @@ def get_session(session_id: str, store: Store = Depends(get_store), scope: Scope
                          traces=[TraceSummaryOut.of(t) for t in traces])
 
 
+_MEDIA = {"csv": "text/csv", "json": "application/json"}
+DIRECT_EXPORT_MAX = 5000  # items; a bigger dataset exports through a job (POST /jobs, kind export_dataset)
+
+
+def _ds(call, *a, **kw):
+    try:
+        return call(*a, **kw)
+    except datasets.DatasetError as e:
+        raise HTTPException(e.status, str(e)) from None
+
+
+def _found(x, what: str = "dataset"):
+    if x is None:
+        raise HTTPException(404, f"{what} not found")
+    return x
+
+
+@router.post("/datasets", status_code=201)
+async def create_dataset(request: Request, store: Store = Depends(get_store), scope: Scope = Depends(writer_scope)) -> dict:
+    body = await json_body(request)
+    return _ds(datasets.create, store, scope.project_id, body.get("name"), body.get("description", ""))
+
+
+@router.get("/datasets")
+def list_datasets(store: Store = Depends(get_store), scope: Scope = Depends(resolve_scope)) -> list[dict]:
+    return datasets.list_all(store, scope.project_id)
+
+
+@router.get("/datasets/{ds_id}")
+def get_dataset(ds_id: int, limit: int = Query(500, ge=1, le=500), after: int = Query(0, ge=0), store: Store = Depends(get_store),
+                scope: Scope = Depends(resolve_scope)) -> dict:
+    ds = _found(datasets.get(store, scope.project_id, ds_id))
+    return {"dataset": ds, "items": datasets.list_items(store, scope.project_id, ds_id, limit, after)}
+
+
+@router.delete("/datasets/{ds_id}", status_code=204)
+def delete_dataset(ds_id: int, store: Store = Depends(get_store), scope: Scope = Depends(writer_scope)) -> None:
+    need(scope, "admin")
+    _found(datasets.delete(store, scope.project_id, ds_id) or None)
+
+
+@router.post("/datasets/{ds_id}/items", status_code=201)
+async def add_dataset_item(ds_id: int, request: Request, store: Store = Depends(get_store), scope: Scope = Depends(writer_scope)) -> dict:
+    """Add an item; with ``trace_id`` (and optionally ``span_id``) the input and expected output are copied from the trace."""
+    b = await json_body(request)
+    tr = _hex(b["trace_id"]) if isinstance(b.get("trace_id"), str) else None
+    sp = _hex(b["span_id"]) if isinstance(b.get("span_id"), str) else None
+    return _found(_ds(datasets.add_item, store, scope.project_id, ds_id, tr, sp, b.get("input"), b.get("expected_output"), b.get("metadata")))
+
+
+@router.patch("/datasets/{ds_id}/items/{item_id}")
+async def edit_dataset_item(ds_id: int, item_id: int, request: Request, store: Store = Depends(get_store),
+                            scope: Scope = Depends(writer_scope)) -> dict:
+    b = await json_body(request)
+    changes = {k: b[k] for k in ("input", "expected_output") if k in b}
+    if not changes:
+        raise HTTPException(422, "send input and/or expected_output")
+    return _found(_ds(datasets.update_item, store, scope.project_id, ds_id, item_id, **changes), "item")
+
+
+@router.delete("/datasets/{ds_id}/items/{item_id}", status_code=204)
+def delete_dataset_item(ds_id: int, item_id: int, store: Store = Depends(get_store), scope: Scope = Depends(writer_scope)) -> None:
+    _found(datasets.delete_item(store, scope.project_id, ds_id, item_id) or None, "item")
+
+
+@router.get("/datasets/{ds_id}/export")
+def export_dataset(ds_id: int, format: str = "json", store: Store = Depends(get_store), scope: Scope = Depends(resolve_scope)) -> Response:
+    import io
+
+    ds = _found(datasets.get(store, scope.project_id, ds_id))
+    if format not in _MEDIA:
+        raise HTTPException(422, "format must be json or csv")
+    if ds["items"] > DIRECT_EXPORT_MAX:
+        raise HTTPException(409, f"more than {DIRECT_EXPORT_MAX} items: POST /api/jobs with kind export_dataset and download the result")
+    out = io.StringIO()
+    _ds(datasets.export, store, scope.project_id, ds_id, format, out)
+    return Response(out.getvalue(), media_type=_MEDIA[format], headers={"Content-Disposition": f'attachment; filename="dataset-{ds_id}.{format}"'})
+
+
 # -- metrics: reads the hourly rollup tables only ---------------------------------------------------------
 _INTERVALS = {"hour": 3600, "day": 86400}
 MAX_POINTS = 2000
@@ -367,4 +447,4 @@ def job_result(job_id: str, scope: Scope = Depends(resolve_scope), jobs=Depends(
     r = jobs.result(scope.project_id, job_id)
     if r is None:
         raise HTTPException(409 if j["status"] in ("queued", "running") else 404, f"no result (status {j['status']})")
-    return FileResponse(r[0], filename=r[1], media_type="text/csv" if r[1].endswith(".csv") else "application/x-ndjson")
+    return FileResponse(r[0], filename=r[1], media_type=_MEDIA.get(r[1].rsplit(".", 1)[-1], "application/x-ndjson"))

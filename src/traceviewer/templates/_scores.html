@@ -1,5 +1,5 @@
 <section class="scores" aria-label="Scores">
-  {% include "_thumbs.html" %}
+  {% include "_thumbs.html" %}{% include "_adddataset.html" %}
   <ul class="slist">{% for s in scores %}<li><b>{{ s.name }}</b> {{ s.label if s.data_type == 'categorical' else ('yes' if s.value == 1 and s.data_type == 'boolean' else 'no' if s.data_type == 'boolean' else s.value) }}
     <span class="muted">{{ s.source }}{% if s.author %} &middot; {{ s.author }}{% endif %}{% if s.span_id %} &middot; span <a class="mono" href="{{ base }}/traces/{{ tid }}/spans/{{ s.span_id }}{{ tq }}">&hellip;{{ s.span_id[-6:] }}</a>{% endif %}</span>
     {% if s.comment %}<span class="cm">{{ s.comment }}</span>{% endif %}

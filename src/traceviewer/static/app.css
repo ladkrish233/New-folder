@@ -196,3 +196,8 @@ svg.chart{width:100%;height:120px;display:block;border-bottom:1px solid var(--li
 .c2{stroke:hsl(150 55% var(--l));fill:hsl(150 55% var(--l));background:hsl(150 55% var(--l))}.c3{stroke:hsl(290 50% var(--l));fill:hsl(290 50% var(--l));background:hsl(290 50% var(--l))}.c4{stroke:hsl(350 65% var(--l));fill:hsl(350 65% var(--l));background:hsl(350 65% var(--l))}
 .ln.c0,.ln.c1,.ln.c2,.ln.c3,.ln.c4{fill:none}.legend{font-weight:400;margin-left:10px;color:var(--muted)}.legend i,.sw{display:inline-block;width:10px;height:10px;border-radius:2px;margin-right:4px}
 .axis{display:flex;justify-content:space-between;font:10px var(--mono);color:var(--muted);padding-top:2px}.tables{display:grid;grid-template-columns:repeat(auto-fit,minmax(280px,1fr));gap:18px}.small{font-size:12px}
+/* datasets */
+.btnlink{border:1px solid var(--line2);border-radius:6px;padding:4px 10px}.btnlink:hover{background:var(--hover)}
+.ditem{border:1px solid var(--line);border-radius:8px;padding:10px 12px;margin:0 0 12px}.ditem .cols{display:grid;grid-template-columns:1fr 1fr;gap:12px;margin-top:6px}
+.ditem label{display:flex;flex-direction:column;gap:4px;color:var(--muted);font-size:12px}.ditem textarea{font:12px/1.4 var(--mono);color:var(--text);background:var(--bg);border:1px solid var(--line2);border-radius:6px;padding:6px;resize:vertical}
+.ditem .acts{display:flex;gap:8px;margin-top:8px}@media(max-width:700px){.ditem .cols{grid-template-columns:1fr}}

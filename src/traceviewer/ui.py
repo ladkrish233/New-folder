@@ -15,7 +15,7 @@ from fastapi.responses import HTMLResponse, RedirectResponse
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 
-from . import dashboard, identity
+from . import dashboard, datasets, identity
 from .agentrun import _val, agent_name, conversation, flat_record, is_agent_span, is_noise, pair_tool_call, service_stats, usage
 from .api import _hex, get_store
 from .auth import Scope, current_user, get_auth, need, read_form, ui_scope
@@ -139,6 +139,100 @@ def trace_list(request: Request, theme: str = "", all: int = 0, store: Store = D
     return resp
 
 
+def _show(v) -> str:
+    return v if isinstance(v, str) else "" if v is None else json.dumps(v, indent=2)
+
+
+def _parse(text: str | None):
+    """Textarea -> value: empty is None, text that starts like JSON and parses is JSON, anything else stays a string."""
+    t = (text or "").strip()
+    if t[:1] in ("{", "["):
+        try:
+            return json.loads(t)
+        except ValueError:
+            pass
+    return t or None
+
+
+templates.env.filters["showval"] = _show
+
+
+def _ds(call, *a, **kw):
+    try:
+        return call(*a, **kw)
+    except datasets.DatasetError as e:
+        raise HTTPException(e.status, str(e)) from None
+
+
+def _dataset_or_404(store: Store, scope: Scope, ds_id: int) -> dict:
+    ds = datasets.get(store, scope.project_id, ds_id)
+    if ds is None:
+        raise HTTPException(404, "dataset not found")
+    return ds
+
+
+@router.get("/datasets", response_class=HTMLResponse)
+def datasets_page(request: Request, theme: str = "", store: Store = Depends(get_store), scope: Scope = Depends(ui_scope)):
+    return templates.TemplateResponse(request, "datasets.html", {"datasets": datasets.list_all(store, scope.project_id), "theme": _theme(theme)})
+
+
+@router.post("/datasets")
+async def create_dataset_form(request: Request, store: Store = Depends(get_store), scope: Scope = Depends(ui_scope)):
+    need(scope, "member")
+    data = await read_form(request)
+    ds = _ds(datasets.create, store, scope.project_id, data.get("name"), data.get("description", ""))
+    return RedirectResponse(f"{scope.base}/datasets/{ds['id']}{scope.tq}", 303)
+
+
+@router.get("/datasets/{ds_id}", response_class=HTMLResponse)
+def dataset_page(request: Request, ds_id: int, theme: str = "", store: Store = Depends(get_store), scope: Scope = Depends(ui_scope)):
+    ds = _dataset_or_404(store, scope, ds_id)
+    return templates.TemplateResponse(request, "dataset.html", {"ds": ds, "items": datasets.list_items(store, scope.project_id, ds_id, 200),
+                                                                 "theme": _theme(theme), "can_admin": role_at_least(scope.role, "admin")})
+
+
+@router.post("/datasets/{ds_id}/items/{item_id}/edit")
+async def edit_item_form(request: Request, ds_id: int, item_id: int, store: Store = Depends(get_store), scope: Scope = Depends(ui_scope)):
+    need(scope, "member")
+    data = await read_form(request)
+    if _ds(datasets.update_item, store, scope.project_id, ds_id, item_id, input=_parse(data.get("input")),
+           expected_output=_parse(data.get("expected_output"))) is None:
+        raise HTTPException(404, "item not found")
+    return RedirectResponse(f"{scope.base}/datasets/{ds_id}{scope.tq}", 303)
+
+
+@router.post("/datasets/{ds_id}/items/{item_id}/delete")
+async def delete_item_form(request: Request, ds_id: int, item_id: int, store: Store = Depends(get_store), scope: Scope = Depends(ui_scope)):
+    need(scope, "member")
+    await read_form(request)
+    if not datasets.delete_item(store, scope.project_id, ds_id, item_id):
+        raise HTTPException(404, "item not found")
+    return RedirectResponse(f"{scope.base}/datasets/{ds_id}{scope.tq}", 303)
+
+
+@router.post("/datasets/{ds_id}/delete")
+async def delete_dataset_form(request: Request, ds_id: int, store: Store = Depends(get_store), scope: Scope = Depends(ui_scope)):
+    need(scope, "admin")
+    await read_form(request)
+    if not datasets.delete(store, scope.project_id, ds_id):
+        raise HTTPException(404, "dataset not found")
+    return RedirectResponse(f"{scope.base}/datasets{scope.tq}", 303)
+
+
+@router.post("/traces/{trace_id}/datasets")
+async def add_to_dataset_form(request: Request, trace_id: str, store: Store = Depends(get_store), scope: Scope = Depends(ui_scope)):
+    need(scope, "member")
+    data = await read_form(request)
+    try:
+        ds_id = int(data.get("dataset_id", ""))
+    except ValueError:
+        raise HTTPException(422, "choose a dataset") from None
+    sp = _hex(data["span_id"]) if data.get("span_id") else None
+    if _ds(datasets.add_item, store, scope.project_id, ds_id, _hex(trace_id), sp) is None:
+        raise HTTPException(404, "dataset not found")
+    return RedirectResponse(f"{scope.base}/datasets/{ds_id}{scope.tq}", 303)
+
+
 @router.get("/dashboard", response_class=HTMLResponse)
 def dashboard_page(request: Request, range: str = "24h", theme: str = "", store: Store = Depends(get_store), scope: Scope = Depends(ui_scope)):
     try:
@@ -162,7 +256,8 @@ def trace_detail(request: Request, trace_id: str, theme: str = "", all: int = 0,
     rows, total = _rows(spans, bool(all))
     runs = [r["span"] for r in rows if r["span"].operation_name == "invoke_agent"]
     return templates.TemplateResponse(request, "trace.html", {
-        "trace_id": trace_id, "ident": identity.trace_meta(spans), "scores": store.list_scores(scope.project_id, _hex(trace_id)), "auto": runs[0].span_id.hex() if len(runs) == 1 else "", "groups": [_group(rows, total, spans)], "n": len(rows), "total_ns": total,
+        "trace_id": trace_id, "ident": identity.trace_meta(spans), "scores": store.list_scores(scope.project_id, _hex(trace_id)),
+        "ds_list": datasets.list_all(store, scope.project_id), "auto": runs[0].span_id.hex() if len(runs) == 1 else "", "groups": [_group(rows, total, spans)], "n": len(rows), "total_ns": total,
         "theme": _theme(theme), "expand": True, "poll": False})
 
 
@@ -385,6 +480,7 @@ def _span_ctx(trace_id: str, span_id: str, store: Store, scope: Scope, standalon
     cj = _loads(raw) if isinstance(_loads(raw), dict) else {}
     is_agent = span.operation_name == "invoke_agent" or "all_messages" in cj or "pydantic_ai.all_messages" in attrs
     ctx = {
+        "ds_list": datasets.list_all(store, scope.project_id),
         "trace_id": trace_id, "span": span, "content": content, "attrs": attrs, "args": _args(attrs), "standalone": standalone,
         "exc": exc if any(exc.values()) else None, "dur_ns": _dur(span), "is_agent": is_agent,
         "raw": flat_record(span, attrs, resource), "span_url": f"{scope.base}/traces/{trace_id}/spans/{span_id}", "scope": scope, "base": scope.base, "tq": scope.tq,

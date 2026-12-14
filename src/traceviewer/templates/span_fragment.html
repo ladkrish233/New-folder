@@ -6,7 +6,7 @@
   <button class="iconbtn" data-copy="{{ span_url }}" aria-label="Copy link to span" title="Copy link"><svg class="ic" viewBox="0 0 16 16"><path d="M6.5 9.5l3-3M7 4.5l1-1a2.5 2.5 0 013.5 3.5l-1 1M9 11.5l-1 1A2.5 2.5 0 014.5 9l1-1"/></svg></button>
   <button class="iconbtn" data-act="close" aria-label="Close" title="Close"><svg class="ic" viewBox="0 0 16 16"><path d="M4 4l8 8M12 4l-8 8"/></svg></button>{% endif %}</header>
 {% if span.error %}<div class="banner">exception</div>{% endif %}
-{% set sid = span.span_id|hexid %}{% set tid = span.trace_id|hexid %}{% set tsp = sid %}{% include "_thumbs.html" %}
+{% set sid = span.span_id|hexid %}{% set tid = span.trace_id|hexid %}{% set tsp = sid %}{% include "_thumbs.html" %}{% include "_adddataset.html" %}
 {% if is_agent %}{% set m = metrics %}<p class="runline"><span class="mono">{{ span.model or (m.models[0].model if m.models else "model unknown") }}</span>
   <span>&#8599;{{ m.input if m.input is not none else "-" }} &#8601;{{ m.output if m.output is not none else "-" }}</span>
   {% if m.cost is not none %}<span>${{ '%.4f'|format(m.cost) }}</span>{% endif %}<span>{{ dur_ns|dur }}</span></p>{% endif %}

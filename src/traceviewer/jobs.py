@@ -85,6 +85,24 @@ def export_traces(store, project_id: int, params: dict, out_path: str, progress:
             progress(n)
 
 
+def validate_dataset_export(params: dict) -> dict:
+    fmt = params.get("format", "json")
+    if fmt not in ("json", "csv"):
+        raise BadJob("format must be json or csv")
+    did = params.get("dataset_id")
+    if not isinstance(did, int) or isinstance(did, bool) or did < 1:
+        raise BadJob("dataset_id must be a positive integer")
+    return {"format": fmt, "dataset_id": did}
+
+
+def export_dataset(store, project_id: int, params: dict, out_path: str, progress: Callable[[int], None]) -> None:
+    """Stream a dataset of this project to a file (a dataset of another project fails as 'not found')."""
+    from . import datasets
+
+    with open(out_path, "w", encoding="utf-8", newline="") as fh:
+        datasets.export(store, project_id, params["dataset_id"], params["format"], fh, progress)
+
+
 def purge_jobs(store, ttl_s: int, now: float | None = None) -> int:
     """Delete finished jobs older than the TTL together with their result files."""
     cutoff = int((now if now is not None else time.time()) - ttl_s)
@@ -97,7 +115,8 @@ def purge_jobs(store, ttl_s: int, now: float | None = None) -> int:
     return len(rows)
 
 
-KINDS: dict[str, tuple[Callable, Callable]] = {"export_traces": (validate_export, export_traces)}
+KINDS: dict[str, tuple[Callable, Callable]] = {"export_traces": (validate_export, export_traces),
+                                               "export_dataset": (validate_dataset_export, export_dataset)}
 
 
 class JobRunner:
