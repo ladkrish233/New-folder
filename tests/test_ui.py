@@ -104,3 +104,41 @@ def test_trace_page_has_side_panel(client):
     html = client.get(f"/traces/{tid(1).hex()}").text
     assert 'id="panel"' in html and 'id="handle"' in html and 'role="separator"' in html
     assert f'data-fragment="/traces/{tid(1).hex()}/spans/{sid(2).hex()}/fragment"' in html
+
+
+TRAJ = json.dumps({"system": "sys prompt", "input": "what is x?", "output": "x is 1"})
+TOOLC = json.dumps({"tool_arguments": json.dumps({"q": "find"}), "tool_result": "ok"})
+
+
+@pytest.fixture
+def traj_client(tmp_path):
+    store = Store(tmp_path / "t.db")
+    store.upsert_spans([
+        span(7, 1, name="agent run", semantic_kind="agent"),
+        span(7, 2, parent=1, name="chat", semantic_kind="llm", model="m1", tokens_in=5,
+             tokens_out=6, content=TRAJ),
+        span(7, 3, parent=1, name="search tool", semantic_kind="tool", content=TOOLC, error=True),
+        span(7, 4, parent=1, name="chat 2", semantic_kind="llm", tokens_in=7, tokens_out=8),
+        span(7, 5, name="other agent", semantic_kind="agent"),
+    ])
+    yield TestClient(create_app(Config(db_path=str(tmp_path / "t.db")), store=store))
+    store.close()
+
+
+def test_trajectory_turns_steps_and_cells(traj_client):
+    html = traj_client.get(f"/traces/{tid(7).hex()}").text
+    assert html.count('class="turn"') == 2  # one turn per agent span
+    assert "Turn 1" in html and "Step 1" in html and "Step 2" in html
+    for kind in ("assistant", "tool"):
+        assert f'data-kind="{kind}"' in html
+    assert "m1" in html and "search tool" in html
+    assert "what is x?" not in html  # message content stays behind the side panel
+    assert html.count('data-cell-error="true"') == 1  # the tool cell
+    # every cell opens the side panel through the existing fragment endpoint
+    assert f'data-fragment="/traces/{tid(7).hex()}/spans/{sid(3).hex()}/fragment"' in html
+
+
+def test_trajectory_collapse_controls_and_view_switch(traj_client):
+    html = traj_client.get(f"/traces/{tid(7).hex()}").text
+    assert 'aria-expanded="true"' in html and 'id="tb-turns"' in html and 'id="tb-steps"' in html
+    assert 'data-view="trajectory"' in html and 'data-set-view="waterfall"' in html

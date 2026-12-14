@@ -12,6 +12,31 @@ document.querySelectorAll(".toggle").forEach(function (btn) {
     })(row.dataset.id);
   });
 });
+// Trajectory view: view switch, turn/step collapse, toolbar toggles.
+(function () {
+  var views = document.getElementById("views");
+  if (!views) return;
+  document.querySelectorAll("[data-set-view]").forEach(function (b) {
+    b.addEventListener("click", function () {
+      views.dataset.view = b.dataset.setView;
+      document.querySelectorAll("[data-set-view]").forEach(function (o) { o.setAttribute("aria-pressed", String(o === b)); });
+    });
+  });
+  var flip = function (h, open) { h.setAttribute("aria-expanded", String(open)); h.parentElement.toggleAttribute("data-collapsed", !open); };
+  document.getElementById("trajectory").addEventListener("click", function (e) {
+    var h = e.target.closest(".turn-head, .step-head");
+    if (h) flip(h, h.getAttribute("aria-expanded") !== "true");
+  });
+  [["tb-turns", ".turn-head", "turns"], ["tb-steps", ".step-head", "steps"]].forEach(function (c) {
+    var b = document.getElementById(c[0]);
+    b.addEventListener("click", function () {
+      var collapse = b.getAttribute("aria-pressed") !== "true";
+      document.querySelectorAll(c[1]).forEach(function (h) { flip(h, !collapse); });
+      b.setAttribute("aria-pressed", String(collapse));
+      b.textContent = (collapse ? "Expand " : "Collapse ") + c[2];
+    });
+  });
+})();
 var poll = document.getElementById("poll");
 if (poll) setInterval(function () { if (poll.checked) location.reload(); }, 5000);
 
@@ -30,19 +55,19 @@ if (frame) (function () {
     frame.classList.add("animating");
     frame.toggleAttribute("data-open", open);
     setTimeout(function () { frame.classList.remove("animating"); }, 320);
-    if (!open) document.querySelectorAll(".row.selected").forEach(function (r) { r.classList.remove("selected"); });
+    if (!open) document.querySelectorAll(".selected").forEach(function (r) { r.classList.remove("selected"); });
   }
   function show(a) {
     var my = ++token;
-    document.querySelectorAll(".row.selected").forEach(function (r) { r.classList.remove("selected"); });
-    a.closest(".row").classList.add("selected");
+    document.querySelectorAll(".selected").forEach(function (r) { r.classList.remove("selected"); });
+    a.closest(".row, .cell, .turn-open").classList.add("selected");
     pane.innerHTML = '<div class="empty">Loading...</div>';
     setOpen(true);
     fetch(a.dataset.fragment).then(function (r) { if (!r.ok) throw 0; return r.text(); })
       .then(function (h) { if (my === token) pane.innerHTML = h; })
       .catch(function () { if (my === token) pane.innerHTML = '<div class="empty">Could not load span.</div>'; });
   }
-  document.getElementById("tree").addEventListener("click", function (e) {
+  document.getElementById("views").addEventListener("click", function (e) {
     var a = e.target.closest("a.spanlink");
     if (!a || e.metaKey || e.ctrlKey || e.shiftKey || e.button) return; // keep open-in-new-tab working
     e.preventDefault(); show(a);
