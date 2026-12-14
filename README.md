@@ -11,6 +11,36 @@ stores them in SQLite, and serves a simple UI for browsing traces and spans.
 
 ## Quickstart
 
+Start the viewer (below), then add three lines to your app, the way you would with Logfire. No wrapper
+command, run your app as usual:
+
+```python
+import openlog
+openlog.configure()                 # like logfire.configure()
+openlog.instrument_pydantic_ai()    # like logfire.instrument_pydantic_ai()
+openlog.instrument_langchain()      # LangChain / LangGraph (use whichever you need)
+```
+
+Install the client from the repo (not on PyPI; extras pull only what you use):
+
+```sh
+pip install "openlog[pydantic-ai] @ git+https://github.com/ladkrish233/OpenLog"
+pip install "openlog[langchain] @ git+https://github.com/ladkrish233/OpenLog"
+pip install "openlog[client] @ git+https://github.com/ladkrish233/OpenLog"   # configure() only (plain OTel)
+```
+
+`configure(endpoint=None, service_name=None, send_content=True)`: endpoint is the argument, else
+`OPENLOG_ENDPOINT`, else `OTEL_EXPORTER_OTLP_ENDPOINT`, else `http://localhost:4318` (`/v1/traces` is
+appended). Service name is the argument, else `OTEL_SERVICE_NAME`, else the script name. It is idempotent and
+never raises or blocks your app if the viewer is down (export times out after 3 s, one warning is logged).
+`send_content=False` drops prompts/completions. Also: `openlog.instrument_openai()` and
+`with openlog.session("id"):` (spans started inside carry `gen_ai.conversation.id` and `session.id`).
+
+**Logfire vs OpenLog:** same three-line shape, but OpenLog has no account, token or project: it is plain
+OTLP/HTTP to a self-hosted viewer on your machine.
+
+### Run the viewer
+
 Run the single image with a persistent volume:
 
 ```sh
@@ -37,7 +67,7 @@ export OTEL_EXPORTER_OTLP_ENDPOINT=http://localhost:4318
 export OTEL_EXPORTER_OTLP_PROTOCOL=http/protobuf
 ```
 
-Then open the UI at <http://localhost:8080> and trigger an agent run — your
+Without the client you can also point any OTel exporter at it. Then open the UI at <http://localhost:8080> and trigger an agent run — your
 traces appear in the list. Any OTel-instrumented framework works unchanged:
 just set the endpoint and its existing spans flow in.
 
