@@ -86,6 +86,38 @@ def _loads(text: str | None):
         return None
 
 
+def _text(parts) -> str:
+    if not isinstance(parts, list):
+        return parts if isinstance(parts, str) else json.dumps(parts)
+    return "\n".join(p["content"] if isinstance(p, dict) and p.get("type") == "text"
+                     and isinstance(p.get("content"), str) else json.dumps(p) for p in parts)
+
+
+def _msgs(raw, role: str) -> list[dict]:
+    """Normalizer content value (text or JSON string) -> [{role, content}]."""
+    v = _loads(raw) if isinstance(raw, str) else raw
+    if not isinstance(v, list):
+        return [{"role": role, "content": raw if isinstance(raw, str) else json.dumps(raw)}]
+    if all(isinstance(m, dict) and "role" in m for m in v):
+        return [{"role": m["role"], "content": _text(m.get("parts", m.get("content")))} for m in v]
+    return [{"role": role, "content": _text(v)}]  # a bare list of parts
+
+
+def _view(content: dict, name: str | None, attrs: dict) -> dict:
+    """Map the normalizer's content record (input/output/system/tool_*) to the page's shape."""
+    if "messages" in content or "tool_calls" in content or "raw" in content:
+        return content
+    msgs = [m for k, r in (("system", "system"), ("input", "user"), ("output", "assistant"))
+            if k in content for m in _msgs(content[k], r)]
+    out: dict = {"messages": msgs}
+    if "tool_arguments" in content or "tool_result" in content:
+        a = content.get("tool_arguments")
+        out["tool_calls"] = [{"name": attrs.get("gen_ai.tool.name") or name or "tool",
+                              "args": _loads(a) if isinstance(a, str) and _loads(a) is not None else a,
+                              "result": content.get("tool_result")}]
+    return out
+
+
 @router.get("/traces/{trace_id}/spans/{span_id}", response_class=HTMLResponse)
 def span_detail(request: Request, trace_id: str, span_id: str, store: Store = Depends(get_store)):
     sid = _hex(span_id)
@@ -93,11 +125,10 @@ def span_detail(request: Request, trace_id: str, span_id: str, store: Store = De
     if span is None:
         raise HTTPException(404, "span not found")
     raw = store.get_span_content(sid)  # fetched only for this span
-    content = _loads(raw)
-    if not isinstance(content, dict):  # shortcut: assumes {"messages","tool_calls"}; else show raw text
-        content = {"raw": raw} if raw else {}
     attrs = _loads(span.attributes)
     attrs = attrs if isinstance(attrs, dict) else {}
+    content = _loads(raw)
+    content = _view(content, span.name, attrs) if isinstance(content, dict) else ({"raw": raw} if raw else {})
     exc = {k: attrs.get(f"exception.{k}") for k in ("type", "message", "stacktrace")}
     return templates.TemplateResponse(request, "span.html", {
         "trace_id": trace_id, "span": span, "content": content,
