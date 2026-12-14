@@ -17,7 +17,7 @@
   <span class="pill" title="{{ tid }}"><i>trace_id</i> {{ span.trace_id|short }} <button class="cp" data-copy="{{ tid }}" aria-label="Copy trace id">&#10064;</button></span>
   <span class="pill" title="{{ sid }}"><i>span_id</i> {{ span.span_id|short }} <button class="cp" data-copy="{{ sid }}" aria-label="Copy span id">&#10064;</button></span></div>
 <p class="took">Span took {{ dur_ns|dur }} at {{ span.start_ns|took }}</p>
-{% if stats %}<details class="svc-card" open><summary>Service <b>{{ span.service_name or "-" }}</b></summary>
+{% if stats %}<details class="svc-card"><summary>Service <b>{{ span.service_name or "-" }}</b></summary>
   <div class="stats"><div><dt>Requests</dt><dd>{{ stats.requests }}</dd></div><div><dt>Error rate</dt><dd>{{ '%.1f'|format(stats.error_rate * 100) }}%</dd></div>
     <div><dt>Latency p50</dt><dd>{{ stats.p50_ns|dur }}</dd></div><div><dt>Latency p95</dt><dd>{{ stats.p95_ns|dur }}</dd></div></div>
   <table class="ops"><thead><tr><th>Operations</th><th>Count</th><th>Error %</th><th>p95</th><th></th><th></th></tr></thead><tbody>
@@ -38,7 +38,7 @@
 {% else %}<p class="empty">No conversation recorded for this run.</p>{% endfor %}</div>{% endif %}
 
 <div class="tabp" data-pane="details"{{ " hidden" if is_agent }}>
-{% if content.messages or content.tool_calls %}
+{% if not is_agent and (content.messages or content.tool_calls) %}
 <div class="seg" role="group"><button data-view="pretty" aria-pressed="true">&#10024; Pretty</button><button data-view="json" aria-pressed="false">{&#8239;} JSON</button></div>
 <div class="view" data-viewpane="pretty">
 {% for m in content.messages %}<div class="card {{ m.role }}"><div class="ch"><span>{{ m.role }} <i>{{ '&#8601;'|safe if m.role in ('assistant', 'tool') else '&#8599;'|safe }}</i></span><button class="cp" data-copy="{{ m.content if m.content is string else m.content|tojson }}" aria-label="Copy message">&#10064;</button></div>
@@ -55,8 +55,8 @@
 {% if span.tokens_in is not none or span.tokens_out is not none %}<div><dt>Tokens in / out</dt><dd class="mono">{{ span.tokens_in if span.tokens_in is not none else "-" }} / {{ span.tokens_out if span.tokens_out is not none else "-" }}</dd></div>{% endif %}
 {% if span.cost is not none %}<div><dt>Cost</dt><dd class="mono">${{ '%.4f'|format(span.cost) }}</dd></div>{% endif %}</dl>{% endif %}
 {% set shown = args_full if is_agent else args %}{% if shown %}<h2>Arguments</h2><div class="seg" role="group"><button data-view="py" aria-pressed="true">Python</button><button data-view="js" aria-pressed="false">JSON</button></div>
-<div class="view" data-viewpane="py">{{ tree(shown, true, true) }}</div><div class="view" data-viewpane="js" hidden>{{ tree(shown, false, true) }}</div>{% endif %}
-<details class="sec" open><summary>Attributes</summary>{% set at = full_attrs if is_agent else attrs %}{% if at %}{{ tree(at, false, true) }}{% else %}<p class="empty">No attributes.</p>{% endif %}</details>
+<div class="view" data-viewpane="py">{{ tree(shown, true, 1) }}</div><div class="view" data-viewpane="js" hidden>{{ tree(shown, false, 1) }}</div>{% endif %}
+<details class="sec" open><summary>Attributes</summary>{% set at = full_attrs if is_agent else attrs %}{% if at %}{{ tree(at, false, 1) }}{% else %}<p class="empty">No attributes.</p>{% endif %}</details>
 </div>
 
 <div class="tabp" data-pane="exc" hidden>
