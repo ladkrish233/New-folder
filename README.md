@@ -17,31 +17,23 @@ results, tokens and cost.
 - **Light**: one container (~45 MiB RAM idle in our dev stack), one SQLite file.
 - **Traces only**: text, timings and attributes. **Audio is never recorded.**
 
-> **Status:** v0.1. The client is on PyPI: `pip install openlogfire`. The viewer
-> Docker image `ghcr.io/ladkrish233/openlogfire` is not published yet (the workflow
-> runs on version tags and no tag exists), so build the viewer from a checkout, see below.
+> **Status:** v0.1. The client is on PyPI (`pip install openlogfire`) and the viewer
+> is a public image: `ghcr.io/ladkrish233/openlogfire:latest`.
 
 ## Quickstart
 
 ### 1. Run the viewer
 
-From a checkout:
-
 ```sh
-docker compose up
-```
-
-Or build and run the image yourself (a published image will use
-`ghcr.io/ladkrish233/openlogfire:latest`):
-
-```sh
-docker build -t openlogfire-viewer .
 docker run --rm \
   -p 127.0.0.1:8080:8080 \
   -p 127.0.0.1:4318:4318 \
   -v openlogfire-data:/data \
-  openlogfire-viewer
+  ghcr.io/ladkrish233/openlogfire:latest
 ```
+
+From a checkout you can also run `docker compose up`, or build the image yourself
+with `docker build -t openlogfire-viewer .`.
 
 Open <http://localhost:8080>. Ports bind to `127.0.0.1` by default and the UI has
 **no auth**, so it is only reachable from your machine. If 8080 is taken, change
@@ -200,7 +192,7 @@ Run the viewer without Docker: `traceviewer serve` (or `traceviewer cleanup`).
 ## Publishing
 
 - **Image**: built and pushed to GHCR on version tags
-  (`.github/workflows/publish.yml`), starting with `linux/amd64`.
+  (`.github/workflows/publish.yml`), `linux/amd64` only. `v0.1.0` is published.
 - **Client**: published to PyPI as `openlogfire` (0.1.0). A fix needs a new version,
   because PyPI does not allow re-uploading a version.
 
