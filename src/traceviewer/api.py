@@ -1,0 +1,169 @@
+"""Read API: JSON endpoints over the store read queries (ticket #19)."""
+
+from __future__ import annotations
+
+from fastapi import APIRouter, Depends, HTTPException, Query, Request
+from pydantic import BaseModel
+
+from .models import SessionSummary, Span, TraceFilter, TraceSummary
+from .store import Store
+
+router = APIRouter(prefix="/api")
+
+
+def get_store(request: Request) -> Store:
+    # Lazy so importing/creating the app never touches the DB file.
+    state = request.app.state
+    if getattr(state, "store", None) is None:
+        state.store = Store(state.config.db_path)
+    return state.store
+
+
+def _hex(value: str) -> bytes:
+    try:
+        return bytes.fromhex(value)
+    except ValueError:
+        raise HTTPException(422, f"invalid hex id: {value!r}") from None
+
+
+class TraceSummaryOut(BaseModel):
+    trace_id: str
+    root_name: str | None
+    service_name: str | None
+    session_id: str | None
+    root_semantic_kind: str | None
+    start_ns: int | None
+    end_ns: int | None
+    duration_ns: int | None
+    span_count: int
+    error_count: int
+    tokens_in: int | None
+    tokens_out: int | None
+    cost: float | None
+
+    @classmethod
+    def of(cls, t: TraceSummary) -> TraceSummaryOut:
+        return cls(**{**_fields(t), "trace_id": t.trace_id.hex()})
+
+
+def _fields(obj) -> dict:
+    return {s: getattr(obj, s) for s in obj.__slots__}
+
+
+class TracePage(BaseModel):
+    items: list[TraceSummaryOut]
+    total: int
+    limit: int
+    offset: int
+
+
+class SpanNode(BaseModel):
+    span_id: str
+    name: str | None
+    semantic_kind: str | None
+    operation_name: str | None
+    model: str | None
+    start_ns: int | None
+    end_ns: int | None
+    duration_ns: int | None
+    error: bool
+    tokens_in: int | None
+    tokens_out: int | None
+    cost: float | None
+    children: list[SpanNode] = []
+
+
+class TraceDetail(BaseModel):
+    summary: TraceSummaryOut
+    roots: list[SpanNode]
+
+
+class SessionOut(BaseModel):
+    session_id: str
+    trace_count: int
+    span_count: int
+    start_ns: int | None
+    end_ns: int | None
+    error_count: int
+
+
+class SessionDetail(BaseModel):
+    session: SessionOut
+    traces: list[TraceSummaryOut]
+
+
+class SpanContent(BaseModel):
+    span_id: str
+    content: str
+
+
+def _node(s: Span) -> SpanNode:
+    dur = None if s.start_ns is None or s.end_ns is None else s.end_ns - s.start_ns
+    return SpanNode(
+        span_id=s.span_id.hex(), name=s.name, semantic_kind=s.semantic_kind,
+        operation_name=s.operation_name, model=s.model, start_ns=s.start_ns,
+        end_ns=s.end_ns, duration_ns=dur, error=bool(s.error),
+        tokens_in=s.tokens_in, tokens_out=s.tokens_out, cost=s.cost,
+    )
+
+
+def build_tree(spans: list[Span]) -> list[SpanNode]:
+    """Nest spans by parent; spans whose parent is absent become roots."""
+    nodes = {s.span_id: _node(s) for s in spans}
+    roots: list[SpanNode] = []
+    for s in spans:  # store order is start_ns, so children stay ordered
+        parent = nodes.get(s.parent_span_id) if s.parent_span_id else None
+        (parent.children if parent else roots).append(nodes[s.span_id])
+    return roots
+
+
+@router.get("/traces", response_model=TracePage)
+def list_traces(
+    store: Store = Depends(get_store),
+    start_ns: int | None = None,
+    end_ns: int | None = None,
+    service: str | None = None,
+    error_only: bool = False,
+    q: str | None = None,
+    limit: int = Query(50, ge=1, le=500),
+    offset: int = Query(0, ge=0),
+) -> TracePage:
+    all_ = store.list_traces(TraceFilter(start_ns, end_ns, service, error_only, q))
+    # shortcut: slices in Python, not SQL; push LIMIT/OFFSET into the store if volume grows.
+    page = all_[offset : offset + limit]
+    return TracePage(items=[TraceSummaryOut.of(t) for t in page],
+                     total=len(all_), limit=limit, offset=offset)
+
+
+@router.get("/traces/{trace_id}", response_model=TraceDetail)
+def get_trace(trace_id: str, store: Store = Depends(get_store)) -> TraceDetail:
+    tid = _hex(trace_id)
+    spans = store.get_trace(tid)
+    if not spans:
+        raise HTTPException(404, "trace not found")
+    summary = next(t for t in store.list_traces() if t.trace_id == tid)
+    return TraceDetail(summary=TraceSummaryOut.of(summary), roots=build_tree(spans))
+
+
+@router.get("/traces/{trace_id}/spans/{span_id}/content", response_model=SpanContent)
+def get_span_content(trace_id: str, span_id: str, store: Store = Depends(get_store)) -> SpanContent:
+    sid = _hex(span_id)
+    content = store.get_span_content(sid)
+    if content is None:
+        raise HTTPException(404, "no content for span")
+    return SpanContent(span_id=sid.hex(), content=content)
+
+
+@router.get("/sessions", response_model=list[SessionOut])
+def list_sessions(store: Store = Depends(get_store)) -> list[SessionOut]:
+    return [SessionOut(**_fields(s)) for s in store.list_sessions()]
+
+
+@router.get("/sessions/{session_id}", response_model=SessionDetail)
+def get_session(session_id: str, store: Store = Depends(get_store)) -> SessionDetail:
+    traces = store.get_session(session_id)
+    summary = next((s for s in store.list_sessions() if s.session_id == session_id), None)
+    if not traces or summary is None:
+        raise HTTPException(404, "session not found")
+    return SessionDetail(session=SessionOut(**_fields(summary)),
+                         traces=[TraceSummaryOut.of(t) for t in traces])
