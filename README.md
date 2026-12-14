@@ -79,3 +79,14 @@ Run the CLI directly: `traceviewer serve` or `traceviewer cleanup`.
 
 Images are built and pushed to GHCR on version tags (`.github/workflows/publish.yml`),
 starting with `linux/amd64`.
+
+## Attribution
+
+The trajectory timeline on the trace page (turn bar, step groups, 38px cells, tag
+colours, collapse toolbar) follows the structure and visual design of the
+`ui-trajectory` package in [deepseek-harness](https://github.com/deepseek-ai) (MIT,
+Copyright (c) 2026 DeepSeek). No source was copied; it is a from-scratch
+Jinja2/vanilla JS/CSS reimplementation. The upstream MIT notice, kept as a courtesy:
+"Permission is hereby granted, free of charge, ... provided that the above copyright
+notice and this permission notice are included in all copies or substantial portions
+of the Software."

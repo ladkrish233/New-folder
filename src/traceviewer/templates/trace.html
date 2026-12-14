@@ -1,9 +1,40 @@
 {% extends "base.html" %}{% block title %}Trace {{ trace_id }}{% endblock %}
 {% block bodyclass %}fixed{% endblock %}
+{% macro lnk(s) %}/traces/{{ trace_id }}/spans/{{ s.span_id|hexid }}{% endmacro %}
 {% block main %}
 <div class="frame" id="frame">
 <main class="center">
-<p class="meta"><a href="/">&larr; traces</a> &middot; {{ rows|length }} spans &middot; {{ total_ns|ms }}</p>
+<p class="meta"><a href="/">&larr; traces</a> &middot; {{ rows|length }} spans &middot; {{ total_ns|ms }}
+  <span class="views" role="tablist"><button class="vbtn" data-set-view="trajectory" aria-pressed="true">Trajectory</button><button class="vbtn" data-set-view="waterfall" aria-pressed="false">Waterfall</button></span></p>
+<div id="views" data-view="trajectory">
+<div id="trajectory" class="traj">
+<div class="toolbar"><button id="tb-turns" class="tbtn" aria-pressed="false">Collapse turns</button><button id="tb-steps" class="tbtn" aria-pressed="false">Collapse steps</button></div>
+{% for t in turns %}
+<section class="turn">
+  <button class="turn-head" aria-expanded="true">
+    <span class="chev" aria-hidden="true"></span>
+    <span class="title">{% if t.head %}{{ t.head.name or "(agent)" }} &middot; {% endif %}Turn {{ t.n }}</span>
+    <span class="cols" aria-hidden="true"><span>Input</span><span>Output</span><span>Cost</span><span>Time</span></span>
+  </button>
+  <div class="turn-body">
+  {% if t.head %}<a class="spanlink turn-open" href="{{ lnk(t.head) }}" data-fragment="{{ lnk(t.head) }}/fragment">span details</a>{% endif %}
+  {% for st in t.steps %}
+  <div class="step">
+    <button class="step-head" aria-expanded="true"><span class="chev" aria-hidden="true"></span><span class="gtitle">{{ st.title }}</span>
+      <span class="gdesc">{{ st.cells|length }} item{{ '' if st.cells|length == 1 else 's' }} &middot; {{ st.tin }} in / {{ st.tout }} out &middot; {{ st.dur|ms }}</span></button>
+    <div class="step-body">
+    {% for c in st.cells %}{% set s = c.span %}
+    <div class="cell" data-id="{{ s.span_id|hexid }}" data-kind="{{ c.kind }}" data-cell-error="{{ "true" if c.error else "false" }}">
+      <span class="tag tag-{{ c.kind }}">{{ c.kind|upper }}</span>
+      <a class="spanlink text" href="{{ lnk(s) }}" data-fragment="{{ lnk(s) }}/fragment" title="{{ c.text }}">{{ c.text }}{% if c.model %}<span class="res"> &middot; {{ c.model }}</span>{% endif %}</a>
+      {% if c.error %}<span class="flag">ERROR</span>{% endif %}
+      <span class="trail"><span>{{ c.tin if c.tin is not none else "-" }}</span><span>{{ c.tout if c.tout is not none else "-" }}</span><span>{{ c.cost if c.cost is not none else "-" }}</span><span>{{ c.dur|ms }}</span></span>
+    </div>{% endfor %}
+    </div>
+  </div>{% endfor %}
+  </div>
+</section>{% endfor %}
+</div>
 <div id="tree">
 {% for r in rows %}{% set s = r.span %}
 <div class="row" data-id="{{ s.span_id|hexid }}" {% if r.parent %}data-parent="{{ r.parent|hexid }}"{% endif %}
@@ -14,6 +45,7 @@
   <span class="dur">{{ ((s.end_ns - s.start_ns) if s.end_ns is not none and s.start_ns is not none else none)|ms }}</span>
   <span class="track"><span class="bar" style="left:{{ '%.2f'|format(r.left) }}%;width:{{ '%.2f'|format(r.width) }}%"></span></span>
 </div>{% endfor %}
+</div>
 </div>
 </main>
 <div class="handle" id="handle" role="separator" aria-orientation="vertical" tabindex="0"></div>

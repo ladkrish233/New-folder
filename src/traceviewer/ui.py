@@ -74,7 +74,55 @@ def trace_detail(request: Request, trace_id: str, store: Store = Depends(get_sto
     for s in spans:  # self-parent / cycles are unreachable from roots: show them as roots
         walk([s], None, 0)
     return templates.TemplateResponse(request, "trace.html", {
-        "trace_id": trace_id, "rows": rows, "total_ns": total, "spans": spans})
+        "trace_id": trace_id, "rows": rows, "total_ns": total, "spans": spans,
+        "turns": _turns(rows)})
+
+
+def _dur(s) -> int | None:
+    return s.end_ns - s.start_ns if s.end_ns is not None and s.start_ns is not None else None
+
+
+def _cell(s, kind: str, text: str, **kw) -> dict:
+    return dict(span=s, kind=kind, text=text, error=bool(s.error), dur=_dur(s),
+                tin=s.tokens_in, tout=s.tokens_out, cost=s.cost, **kw)
+
+
+def _turns(rows: list[dict]) -> list[dict]:
+    """Trajectory model: a turn per agent span (plus one for agent-less spans), a step per llm
+    call, assistant/tool/span cells inside. Metadata only: content stays behind the side panel."""
+    turns: list[dict] = []
+    turn_of: dict[bytes, dict] = {}
+    loose: dict | None = None
+
+    def new(head):
+        turns.append(dict(n=len(turns) + 1, head=head, steps=[]))
+        return turns[-1]
+
+    for r in rows:
+        s = r["span"]
+        if s.semantic_kind == "agent":
+            turn_of[s.span_id] = new(s)
+            continue
+        t = turn_of.get(r["parent"])
+        if t is None:
+            loose = loose or new(None)
+            t = loose
+        turn_of[s.span_id] = t
+        if s.semantic_kind == "llm" or not t["steps"]:
+            n = sum(1 for x in t["steps"] if x["llm"]) + 1
+            t["steps"].append(dict(title=f"Step {n}" if s.semantic_kind == "llm" else "Calls",
+                                   llm=s.semantic_kind == "llm", cells=[], tin=0, tout=0, dur=0))
+        st = t["steps"][-1]
+        st["tin"] += s.tokens_in or 0
+        st["tout"] += s.tokens_out or 0
+        st["dur"] += _dur(s) or 0
+        if s.semantic_kind == "llm":
+            st["cells"].append(_cell(s, "assistant", s.name or "llm", model=s.model))
+        elif s.semantic_kind == "tool":
+            st["cells"].append(_cell(s, "tool", s.name or "tool"))
+        else:
+            st["cells"].append(_cell(s, "span", s.name or "(unnamed)"))
+    return turns
 
 
 def _loads(text: str | None):
