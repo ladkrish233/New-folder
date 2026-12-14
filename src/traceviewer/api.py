@@ -20,10 +20,21 @@ router = APIRouter(prefix="/api")
 
 def get_store(request: Request) -> Store:
     # Lazy so importing/creating the app never touches the DB file.
-    state = request.app.state
-    if getattr(state, "store", None) is None:
-        state.store = Store(state.config.db_path)
-    return state.store
+    return get_store_for(request.app)
+
+
+def get_store_for(app) -> Store:
+    if getattr(app.state, "store", None) is None:
+        app.state.store = Store(app.state.config.db_path)
+    return app.state.store
+
+
+def get_jobs_for(app):
+    from .jobs import JobRunner
+
+    if getattr(app.state, "jobs", None) is None:
+        app.state.jobs = JobRunner(get_store_for(app), ttl_s=app.state.config.job_ttl_s)
+    return app.state.jobs
 
 
 def _hex(value: str) -> bytes:
@@ -405,12 +416,7 @@ def metrics(store: Store = Depends(get_store), scope: Scope = Depends(resolve_sc
 
 # -- jobs: heavy reads run in the background; poll, then download ----------------------------------------
 def get_jobs(request: Request, store: Store = Depends(get_store)):
-    from .jobs import JobRunner
-
-    state = request.app.state
-    if getattr(state, "jobs", None) is None:
-        state.jobs = JobRunner(store, ttl_s=state.config.job_ttl_s)
-    return state.jobs
+    return get_jobs_for(request.app)
 
 
 @router.post("/jobs", status_code=202)

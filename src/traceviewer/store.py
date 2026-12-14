@@ -134,6 +134,93 @@ CREATE TABLE IF NOT EXISTS dataset_items (
     created_at INTEGER NOT NULL
 );
 CREATE INDEX IF NOT EXISTS idx_items_dataset ON dataset_items (dataset_id, id);
+CREATE TABLE IF NOT EXISTS prompts (
+    id INTEGER PRIMARY KEY,
+    project_id INTEGER NOT NULL,
+    name TEXT NOT NULL,
+    created_at INTEGER NOT NULL,
+    UNIQUE (project_id, name)
+);
+CREATE TABLE IF NOT EXISTS prompt_versions (
+    prompt_id INTEGER NOT NULL REFERENCES prompts(id),
+    version INTEGER NOT NULL,
+    kind TEXT NOT NULL CHECK (kind IN ('text', 'chat')),
+    template TEXT NOT NULL,
+    message TEXT NOT NULL DEFAULT '',
+    author TEXT,
+    created_at INTEGER NOT NULL,
+    PRIMARY KEY (prompt_id, version)
+) WITHOUT ROWID;
+CREATE TABLE IF NOT EXISTS prompt_labels (
+    prompt_id INTEGER NOT NULL REFERENCES prompts(id),
+    label TEXT NOT NULL,
+    version INTEGER NOT NULL,
+    PRIMARY KEY (prompt_id, label)
+) WITHOUT ROWID;
+CREATE TABLE IF NOT EXISTS evals (
+    id INTEGER PRIMARY KEY,
+    project_id INTEGER NOT NULL,
+    name TEXT NOT NULL,
+    judge_prompt TEXT NOT NULL,
+    score_type TEXT NOT NULL CHECK (score_type IN ('numeric', 'boolean', 'categorical')),
+    sample_rate REAL NOT NULL DEFAULT 1,
+    filter TEXT NOT NULL DEFAULT '{}',
+    model TEXT NOT NULL DEFAULT '',
+    enabled INTEGER NOT NULL DEFAULT 1,
+    cursor_ns INTEGER NOT NULL DEFAULT 0,
+    created_at INTEGER NOT NULL,
+    UNIQUE (project_id, name)
+);
+CREATE TABLE IF NOT EXISTS webhooks (
+    id INTEGER PRIMARY KEY,
+    project_id INTEGER NOT NULL,
+    name TEXT NOT NULL,
+    url TEXT NOT NULL,
+    secret TEXT NOT NULL,
+    enabled INTEGER NOT NULL DEFAULT 1,
+    created_at INTEGER NOT NULL
+);
+CREATE TABLE IF NOT EXISTS alert_rules (
+    id INTEGER PRIMARY KEY,
+    project_id INTEGER NOT NULL,
+    name TEXT NOT NULL,
+    metric TEXT NOT NULL,
+    op TEXT NOT NULL DEFAULT '>',
+    threshold REAL NOT NULL,
+    window_s INTEGER NOT NULL,
+    cooldown_s INTEGER NOT NULL,
+    enabled INTEGER NOT NULL DEFAULT 1,
+    last_fired_at INTEGER,
+    last_value REAL,
+    created_at INTEGER NOT NULL
+);
+CREATE TABLE IF NOT EXISTS webhook_deliveries (
+    id INTEGER PRIMARY KEY,
+    project_id INTEGER NOT NULL,
+    webhook_id INTEGER NOT NULL,
+    rule_id INTEGER,
+    event TEXT NOT NULL,
+    payload TEXT NOT NULL,
+    status TEXT NOT NULL CHECK (status IN ('pending', 'ok', 'failed')),
+    attempts INTEGER NOT NULL DEFAULT 0,
+    next_attempt_at INTEGER NOT NULL,
+    http_status INTEGER,
+    error TEXT,
+    created_at INTEGER NOT NULL,
+    delivered_at INTEGER
+);
+CREATE INDEX IF NOT EXISTS idx_deliveries_project ON webhook_deliveries (project_id, id);
+CREATE TABLE IF NOT EXISTS org_settings (
+    org_id INTEGER PRIMARY KEY,
+    require_sso INTEGER NOT NULL DEFAULT 0
+);
+CREATE TABLE IF NOT EXISTS oidc_identities (
+    issuer TEXT NOT NULL,
+    sub TEXT NOT NULL,
+    user_id INTEGER NOT NULL REFERENCES users(id),
+    created_at INTEGER NOT NULL,
+    PRIMARY KEY (issuer, sub)
+) WITHOUT ROWID;
 """
 
 COMPRESS_MIN = 256  # below this the zlib header costs more than it saves
@@ -851,6 +938,10 @@ class Store:
             c.execute("DELETE FROM partitions WHERE project_id = ?", (project_id,))
             c.execute("DELETE FROM dataset_items WHERE dataset_id IN (SELECT id FROM datasets WHERE project_id = ?)", (project_id,))
             c.execute("DELETE FROM datasets WHERE project_id = ?", (project_id,))
+            for t in ("prompt_versions", "prompt_labels"):
+                c.execute(f"DELETE FROM {t} WHERE prompt_id IN (SELECT id FROM prompts WHERE project_id = ?)", (project_id,))
+            for t in ("prompts", "evals", "webhooks", "alert_rules", "webhook_deliveries"):
+                c.execute(f"DELETE FROM {t} WHERE project_id = ?", (project_id,))
 
     def cleanup(self, retention_days: int | None = None, max_bytes: int | None = None, now_ms: int | None = None,
                 retention_error_days: int | None = None, min_idle_s: float = IDLE_S) -> int:

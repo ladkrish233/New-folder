@@ -34,6 +34,14 @@ def _flag(env: Mapping[str, str], key: str) -> bool:
     return env.get(key, "").strip().lower() in ("1", "true", "yes", "on")
 
 
+def _secret(env: Mapping[str, str], key: str) -> str:
+    """KEY, else the contents of the file KEY_FILE names (Docker/K8s secrets)."""
+    if env.get(key):
+        return env[key]
+    path = env.get(key + "_FILE")
+    return Path(path).read_text(encoding="utf-8").strip() if path else ""
+
+
 def _default_db_path() -> str:
     data_dir = Path(DEFAULT_DB_PATH).parent
     if data_dir.is_dir():
@@ -56,6 +64,15 @@ class Config:
     auth: bool = False  # OPENLOGFIRE_AUTH=1: server mode (login, tokens, org/project scoping)
     cookie_secure: bool = False  # OPENLOGFIRE_COOKIE_SECURE=1: Secure flag on cookies (set behind HTTPS)
     secret_key: str = ""  # OPENLOGFIRE_SECRET_KEY; empty = generated once into <data dir>/secret.key
+    scheduler_interval_s: float = 30.0  # SCHEDULER_INTERVAL_S: alert evaluation, webhook retries, eval sweeps; 0 = off
+    public_url: str = ""  # OPENLOGFIRE_PUBLIC_URL: external base URL of the UI (the OIDC redirect URI is built from it)
+    oidc_issuer: str = ""  # OIDC_ISSUER: enables SSO (server mode only)
+    oidc_client_id: str = ""  # OIDC_CLIENT_ID
+    oidc_client_secret: str = ""  # OIDC_CLIENT_SECRET (or OIDC_CLIENT_SECRET_FILE)
+    oidc_scopes: str = "openid email"  # OIDC_SCOPES
+    oidc_default_org: str = ""  # OIDC_DEFAULT_ORG: org slug that new SSO users are added to; empty = no auto-provisioning
+    oidc_default_role: str = "viewer"  # OIDC_DEFAULT_ROLE for those users
+    oidc_allowed_domains: tuple[str, ...] = ()  # OIDC_ALLOWED_DOMAINS: only these email domains may sign in (empty = any)
 
     @property
     def otlp_host(self) -> str:
@@ -92,4 +109,13 @@ def load_config(env: Mapping[str, str] | None = None) -> Config:
         auth=_flag(env, "OPENLOGFIRE_AUTH"),
         cookie_secure=_flag(env, "OPENLOGFIRE_COOKIE_SECURE"),
         secret_key=env.get("OPENLOGFIRE_SECRET_KEY", ""),
+        scheduler_interval_s=float(env.get("SCHEDULER_INTERVAL_S") or 30),
+        public_url=env.get("OPENLOGFIRE_PUBLIC_URL", "").rstrip("/"),
+        oidc_issuer=env.get("OIDC_ISSUER", "").strip(),
+        oidc_client_id=env.get("OIDC_CLIENT_ID", "").strip(),
+        oidc_client_secret=_secret(env, "OIDC_CLIENT_SECRET"),
+        oidc_scopes=env.get("OIDC_SCOPES") or "openid email",
+        oidc_default_org=env.get("OIDC_DEFAULT_ORG", "").strip(),
+        oidc_default_role=env.get("OIDC_DEFAULT_ROLE") or "viewer",
+        oidc_allowed_domains=tuple(d.lower() for d in env.get("OIDC_ALLOWED_DOMAINS", "").replace(",", " ").split()),
     )

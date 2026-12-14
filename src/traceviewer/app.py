@@ -19,12 +19,16 @@ from opentelemetry.proto.collector.trace.v1.trace_service_pb2 import (
 
 from .admin import router as admin_router
 from .api import router as api_router
+from .api_ext import router as api_ext_router
 from .auth import NONCE_COOKIE, SESSION_COOKIE, Auth, AuthRequired, Redirect
 from .config import Config, load_config
 from .ingest import DecodeError, Ingestor, TooLarge, decode_request, inflate
 from .store import Store
 from .tenancy import Conflict
+from .scheduler import Scheduler
+from .sso import router as sso_router
 from .ui import router as ui_router, static as ui_static
+from .ui_ext import router as ui_ext_router
 
 logger = logging.getLogger(__name__)
 
@@ -103,7 +107,15 @@ def create_app(config: Config | None = None, store: Store | None = None,
 
     @asynccontextmanager
     async def lifespan(_: FastAPI):
+        sched = None
+        if config.scheduler_interval_s > 0:
+            from .api import get_jobs_for, get_store_for
+
+            sched = Scheduler(get_store_for(app), lambda: get_jobs_for(app), config.scheduler_interval_s)
+            sched.start()
         yield
+        if sched:
+            sched.stop()
         ingest.stop()
         if getattr(app.state, "jobs", None) is not None:
             app.state.jobs.shutdown()
@@ -114,12 +126,15 @@ def create_app(config: Config | None = None, store: Store | None = None,
     app.state.config, app.state.store, app.state.auth = config, store, auth
     app.include_router(_ingest_router(config, ingest, auth))  # kept on the UI port for compatibility
     app.include_router(admin_router)
+    app.include_router(sso_router)
     # Same read routes twice: /o/<org>/p/<project>/... (canonical) and bare legacy paths, which
     # redirect into a project (local mode) or resolve it from a read token / ?org=&project=.
     for prefix in ("/o/{org}/p/{project}", ""):
         app.include_router(api_router, prefix=prefix)
+        app.include_router(api_ext_router, prefix=prefix)
     for prefix in ("/o/{org}/p/{project}", ""):
         app.include_router(ui_router, prefix=prefix)
+        app.include_router(ui_ext_router, prefix=prefix)
     app.mount("/static", ui_static, name="static")
 
     @app.exception_handler(AuthRequired)

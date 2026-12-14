@@ -61,6 +61,9 @@ haystack = ["openinference-instrumentation-haystack"]
 instructor = ["openinference-instrumentation-instructor"]
 smolagents = ["openinference-instrumentation-smolagents"]
 all = ["openlogfire[fastapi,starlette,flask,django,asgi,wsgi,aiohttp,httpx,requests,urllib3,sqlalchemy,asyncpg,psycopg,psycopg2,redis,pymongo,celery,boto3,openai,anthropic,google-genai,litellm,langchain,llamaindex,openai-agents,crewai,dspy,groq,mistralai,vertexai,bedrock,haystack,instructor,smolagents]"]
+# no packages needed: both features run on the standard library; the names exist so they can be installed explicitly
+evals = []
+sso = []
 test = ["pytest", "httpx"]
 
 [project.urls]

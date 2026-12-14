@@ -88,6 +88,8 @@ async def login(request: Request):
     if user is None:
         a.limiter.fail(key)
         return _page(request, "login.html", {**generic, "error": "Invalid email or password."}, 401)
+    if a.accounts.password_login_blocked(user["id"]):
+        return _page(request, "login.html", {**generic, "error": "Your organization requires single sign-on. Use the SSO button."}, 403)
     a.limiter.ok(key)
     resp = _go(request, nxt or home_url(a, user))
     _set_session(request, resp, a, user["id"])  # fresh session id on every login (no fixation)
@@ -175,6 +177,11 @@ def _settings(request: Request, org: OrgCtx, section: str, ctx: dict | None = No
     base = {"section": section, "error": error, "title": "Settings", "can_admin": role_at_least(org.role, "admin"),
             "is_owner": org.role == "owner", "org": org, "roles": ROLES, "local": a.local, "base": "", "tq": "",
             "endpoint": f"{request.url.scheme}://{request.url.hostname}:{a.config.otlp_port}"}
+    if section == "organization":
+        from .sso import configured
+
+        base["sso"] = {"configured": configured(a.config), "issuer": a.config.oidc_issuer, "require": a.accounts.require_sso(org.org_id),
+                       "default_org": a.config.oidc_default_org, "default_role": a.config.oidc_default_role}
     resp = _page(request, "settings.html", {**base, **(ctx or {})}, status)
     return resp
 
@@ -350,6 +357,20 @@ async def organization_rename(request: Request, org: OrgCtx = Depends(resolve_or
         a.accounts.rename_org(org.org_id, data.get("name", ""))
     except Conflict as e:
         return _settings(request, org, "organization", None, str(e), 400)
+    return _go(request, f"/o/{org.org_slug}/settings/organization")
+
+
+@router.post("/o/{org}/settings/organization/sso")
+async def organization_sso(request: Request, org: OrgCtx = Depends(resolve_org)):
+    from .sso import configured
+
+    a = _server_only(request)
+    need(org, "owner")
+    data = await read_form(request)
+    on = data.get("require_sso") == "1"
+    if on and not configured(a.config):
+        return _settings(request, org, "organization", None, "SSO is not configured on this server (set OIDC_ISSUER and OIDC_CLIENT_ID)", 400)
+    a.accounts.set_require_sso(org.org_id, on)
     return _go(request, f"/o/{org.org_slug}/settings/organization")
 
 

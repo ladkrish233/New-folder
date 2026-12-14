@@ -9,7 +9,7 @@
 {% for p in projects %}<a href="/o/{{ org.org_slug }}/p/{{ p.slug }}/"{% if p.slug == scope.project_slug %} aria-current="true"{% endif %}>{{ p.name }}</a>{% endfor %}
 {% if not scope.token %}<a class="more" href="/o/{{ org.org_slug }}/settings/projects">Manage projects</a>{% endif %}</div></details>{% endif %}
 </nav>{% endif %}<span class="grow"></span>
-{% if scope %}<a class="toplink" href="{{ base }}/{{ tq }}">Traces</a><a class="toplink" href="{{ base }}/users{{ tq }}">Users</a><a class="toplink" href="{{ base }}/dashboard{{ tq }}">Dashboard</a><a class="toplink" href="{{ base }}/datasets{{ tq }}">Datasets</a>{% endif %}
+{% if scope %}<a class="toplink" href="{{ base }}/{{ tq }}">Traces</a><a class="toplink" href="{{ base }}/users{{ tq }}">Users</a><a class="toplink" href="{{ base }}/dashboard{{ tq }}">Dashboard</a><a class="toplink" href="{{ base }}/datasets{{ tq }}">Datasets</a><a class="toplink" href="{{ base }}/prompts{{ tq }}">Prompts</a><a class="toplink" href="{{ base }}/evals{{ tq }}">Evals</a><a class="toplink" href="{{ base }}/alerts{{ tq }}">Alerts</a>{% endif %}
 {% if org and not (scope and scope.token) %}<a class="toplink" href="/o/{{ org.org_slug }}/settings">Settings</a>{% endif %}
 {% if user %}<span class="who">{{ user.email }}</span><a class="toplink" href="/account">Account</a><form method="post" action="/logout" class="inline"><input type="hidden" name="csrf" value="{{ csrf }}"><button class="linkbtn">Sign out</button></form>{% endif %}</header>{% endblock %}
 {% block main %}<main class="page">{% block body %}{% endblock %}</main>{% endblock %}

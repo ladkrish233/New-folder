@@ -31,7 +31,8 @@ def _nav(request: Request) -> dict:
     scope, org = getattr(st, "scope", None), getattr(st, "org", None)
     user = current_user(request) if not a.local else None
     nav = {"auth_local": a.local, "user": user, "csrf": a.csrf_token(request), "base": scope.base if scope else "",
-           "tq": scope.tq if scope else "", "scope": scope, "can_write": bool(scope and role_at_least(scope.role, "member")), "org": org or scope, "orgs": [], "projects": []}
+           "tq": scope.tq if scope else "", "scope": scope, "can_write": bool(scope and role_at_least(scope.role, "member")), "org": org or scope, "orgs": [], "projects": [],
+           "sso_enabled": bool(not a.local and a.config.oidc_issuer and a.config.oidc_client_id)}
     if scope and scope.token:  # read-token (embed) view: no switchers, no way out of the project
         return nav
     try:

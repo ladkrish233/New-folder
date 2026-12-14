@@ -8,5 +8,6 @@
   <label>Password<input type="password" name="password" autocomplete="current-password" required></label>
   <button class="primary" type="submit">Sign in</button>
 </form>
+{% if sso_enabled %}<p><a class="btnlink" href="/auth/oidc/login{% if next %}?next={{ next|urlencode }}{% endif %}">Sign in with SSO</a></p>{% endif %}
 <p class="muted small">Accounts are created by an administrator. Ask for an invite.</p></section>
 {% endblock %}

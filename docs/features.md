@@ -82,3 +82,11 @@ Adding an item with a `trace_id` copies the span's recorded input and output (de
 pass them. The UI: **Datasets** page, "Add to dataset" on the trace page and span panel, editable items, export links.
 CSV cells that start with `= + - @` are prefixed with `'` so spreadsheets do not run them. Dataset names are unique per
 project; deleting a project deletes its datasets.
+
+## Phase 3
+
+Prompt management ([prompts.md](prompts.md)), LLM-as-judge evals ([evals.md](evals.md)), alerts and webhooks
+([alerts.md](alerts.md)) and OIDC single sign-on ([sso.md](sso.md)). Their tables (`prompts`, `prompt_versions`,
+`prompt_labels`, `evals`, `alert_rules`, `webhooks`, `webhook_deliveries`, `org_settings`, `oidc_identities`) are small and
+project- or org-wide, so they live in the catalog and are created with `CREATE TABLE IF NOT EXISTS` on open (like
+datasets); the catalog `user_version` stays 2 and older databases gain the tables when the new version opens them.

@@ -370,6 +370,27 @@ Collect traces or spans as (input, expected output) items, edit them, and export
 (`.../api/datasets/<id>/export?format=csv`; big ones through `POST .../api/jobs {"kind":"export_dataset",...}`).
 Items copy their data, so they outlive retention.
 
+## Prompts, evals, alerts, SSO (phase 3)
+
+Four optional features, all per project (SSO per server), off until you use them. Details in `docs/`.
+
+- **Prompts** ([docs/prompts.md](docs/prompts.md)): named prompts with immutable numbered versions and labels such as
+  `production`, text or chat templates with `{{variables}}`, diff view, and `openlogfire.get_prompt("name", label="production").compile(**vars)`
+  (read token, cached 60 s, tags the current span with the prompt name and version).
+- **Evals** ([docs/evals.md](docs/evals.md)): LLM-as-judge scoring through any OpenAI-compatible endpoint set in the
+  viewer's environment (`OPENLOGFIRE_JUDGE_URL`, `OPENLOGFIRE_JUDGE_KEY`; the key is env-only, never stored). Runs on new
+  traces or on demand over a dataset and writes scores with source `eval`. *Tested only against a local fake server.*
+- **Alerts and webhooks** ([docs/alerts.md](docs/alerts.md)): rules on error rate, p95 latency, cost or trace count over
+  hour-aligned windows (read from the rollups), cooldowns, HMAC-signed JSON / Slack-compatible webhooks, retries with
+  backoff, a delivery log and a "Test webhook" button. Outbound calls are SSRF-guarded (link-local and metadata
+  addresses are always blocked; `OPENLOGFIRE_OUTBOUND_ALLOW` and `OPENLOGFIRE_OUTBOUND_BLOCK_PRIVATE` tighten it).
+- **SSO** ([docs/sso.md](docs/sso.md)): OpenID Connect authorization-code flow with PKCE, RS256 ID tokens verified against the
+  issuer's JWKS, auto-provisioning into a default org, an org-level "require SSO" switch (owners keep a password).
+  *Tested only against a local fake IdP.*
+
+The `evals` and `sso` extras (`pip install "openlogfire[evals,sso]"`) add no packages: everything runs on the standard
+library.
+
 ## Framework support
 
 Tested with a fake chat model (no API keys) driving a LangGraph `create_agent`
@@ -409,6 +430,10 @@ The viewer itself (`traceviewer serve`, the Docker image) is configured by envir
 | `EMBED_ORIGINS` | unset | Sites allowed to frame the `/sessions/<id>/embed` page (CSP `frame-ancestors`). |
 | `OPENLOGFIRE_AUTH` | unset (local mode) | `1` enables server mode; see [Server mode](#server-mode-organizations-projects-tokens). |
 | `MAX_REQUEST_BYTES` | 64 MiB | Largest accepted ingest request (`413` above it). |
+| `SCHEDULER_INTERVAL_S` | 30 | Tick of the in-process scheduler (alert rules, webhook retries, eval runs); `0` turns it off. |
+| `OPENLOGFIRE_JUDGE_URL`, `_KEY`, `_MODEL` | unset | Eval judge endpoint; a `__<PROJECT_SLUG>` suffix overrides per project. See [docs/evals.md](docs/evals.md). |
+| `OPENLOGFIRE_OUTBOUND_ALLOW`, `OPENLOGFIRE_OUTBOUND_BLOCK_PRIVATE` | unset | Outbound policy for webhooks, judge and OIDC calls. See [docs/alerts.md](docs/alerts.md#outbound-request-guard). |
+| `OIDC_ISSUER`, `OIDC_CLIENT_ID`, `OIDC_CLIENT_SECRET`, `OPENLOGFIRE_PUBLIC_URL`, `OIDC_DEFAULT_ORG`, `OIDC_DEFAULT_ROLE`, `OIDC_ALLOWED_DOMAINS`, `OIDC_SCOPES` | unset | Single sign-on. See [docs/sso.md](docs/sso.md). |
 | `INGEST_QUEUE_SIZE` | 1000 | Bounded ingest queue **per project**; when a project's queue is full its sender gets `429` and retries, other projects are unaffected. |
 
 By default **nothing is deleted**. Heavy payloads (messages, tool arguments and

@@ -158,6 +158,38 @@ class Accounts:
         self._exec("UPDATE users SET password_hash = ? WHERE id = ?", (hash_password(password), user_id))
         self._exec("DELETE FROM sessions WHERE user_id = ?", (user_id,))  # sign out everywhere
 
+    # -- single sign-on -------------------------------------------------------------------------
+    def user_by_identity(self, issuer: str, sub: str) -> sqlite3.Row | None:
+        return self._one("SELECT u.* FROM oidc_identities i JOIN users u ON u.id = i.user_id WHERE i.issuer = ? AND i.sub = ?", (issuer, sub))
+
+    def link_identity(self, issuer: str, sub: str, user_id: int) -> None:
+        self._exec("INSERT OR IGNORE INTO oidc_identities (issuer, sub, user_id, created_at) VALUES (?, ?, ?, ?)", (issuer, sub, user_id, int(time.time())))
+
+    def create_sso_user(self, email: str, issuer: str, sub: str, org_id: int, role: str) -> int:
+        """User + membership + identity in one transaction. The password hash is a value no password can match (SSO only until a password is set)."""
+        def go():
+            try:
+                uid = self._c.execute("INSERT INTO users (email, password_hash, created_at) VALUES (?, '!sso', ?)", (email, int(time.time()))).lastrowid
+            except sqlite3.IntegrityError:
+                raise Conflict("a user with that email already exists") from None
+            self._c.execute("INSERT INTO memberships (user_id, org_id, role) VALUES (?, ?, ?)", (uid, org_id, role))
+            self._c.execute("INSERT INTO oidc_identities (issuer, sub, user_id, created_at) VALUES (?, ?, ?, ?)", (issuer, sub, uid, int(time.time())))
+            return uid
+
+        return self._tx(go)
+
+    def require_sso(self, org_id: int) -> bool:
+        r = self._one("SELECT require_sso FROM org_settings WHERE org_id = ?", (org_id,))
+        return bool(r and r["require_sso"])
+
+    def set_require_sso(self, org_id: int, on: bool) -> None:
+        self._exec("INSERT INTO org_settings (org_id, require_sso) VALUES (?, ?) ON CONFLICT(org_id) DO UPDATE SET require_sso = excluded.require_sso", (org_id, int(on)))
+
+    def password_login_blocked(self, user_id: int) -> bool:
+        """True when the user belongs to an organization that requires SSO and is not an owner there (owners keep the password as break-glass)."""
+        return self._one("SELECT 1 FROM memberships m JOIN org_settings s ON s.org_id = m.org_id WHERE m.user_id = ? AND s.require_sso = 1 AND m.role != 'owner'",
+                         (user_id,)) is not None
+
     # -- organizations / memberships -------------------------------------------------------
     def create_org(self, name: str, owner_id: int | None = None) -> sqlite3.Row:
         name = name.strip()
@@ -203,7 +235,7 @@ class Accounts:
         def go():
             for p in self._c.execute("SELECT id FROM projects WHERE org_id = ?", (org_id,)).fetchall():
                 self._drop_project(p["id"])
-            for t in ("memberships", "invites"):
+            for t in ("memberships", "invites", "org_settings"):
                 self._c.execute(f"DELETE FROM {t} WHERE org_id = ?", (org_id,))
             self._c.execute("DELETE FROM organizations WHERE id = ?", (org_id,))
 
