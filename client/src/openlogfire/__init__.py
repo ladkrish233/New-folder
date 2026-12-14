@@ -1,11 +1,11 @@
-"""OpenLog client: Logfire-shaped setup for the traceviewer OTLP viewer.
+"""openlogfire client: Logfire-shaped setup for the traceviewer OTLP viewer.
 
-    import openlog
-    openlog.configure()
-    openlog.instrument_pydantic_ai()
+    import openlogfire
+    openlogfire.configure()
+    openlogfire.instrument_pydantic_ai()
 """
 
-from openlog._core import (
+from openlogfire._core import (
     configure,
     instrument_langchain,
     instrument_openai,

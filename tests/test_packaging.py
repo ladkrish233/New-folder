@@ -104,3 +104,21 @@ def test_runtime_requirements_are_pinned_and_exclude_test_tools():
     assert not any(line.startswith(("pytest", "httpx")) for line in runtime)
     dev = _read("requirements-dev.txt")
     assert "-r requirements.txt" in dev and "pytest==" in dev and "httpx==" in dev
+
+
+def test_client_package_is_tiny_and_separate():
+    client = _read("client/pyproject.toml")
+    assert 'name = "openlogfire"' in client
+    deps = client.split("dependencies = [", 1)[1].split("]", 1)[0]
+    assert "opentelemetry-sdk" in deps and "opentelemetry-exporter-otlp-proto-http" in deps
+    for heavy in ("fastapi", "uvicorn", "jinja2", "opentelemetry-proto", "pydantic-ai"):
+        assert heavy not in deps
+    assert "pydantic-ai" not in client.split("[project.optional-dependencies]", 1)[1]
+    assert (ROOT / "client/src/openlogfire/__init__.py").is_file()
+    assert 'name = "openlogfire-viewer"' in _read("pyproject.toml")
+
+
+def test_names_use_openlogfire():
+    assert "ghcr.io/ladkrish233/openlogfire" in _read("docker-compose.yml")
+    assert "pip install openlogfire" in _read("README.md")
+    assert "Not affiliated with Pydantic or Logfire." in _read("README.md")

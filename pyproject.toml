@@ -1,12 +1,14 @@
 [build-system]
-requires = ["setuptools>=68"]
+requires = ["setuptools>=77"]
 build-backend = "setuptools.build_meta"
 
 [project]
-name = "openlog"
+name = "openlogfire-viewer"
 version = "0.1.0"
-description = "Lightweight self-hosted Logfire-style OTLP trace viewer"
+description = "openlogfire viewer: lightweight self-hosted OTLP trace viewer (Docker image, not on PyPI)"
 requires-python = ">=3.12"
+license = "MIT"
+license-files = ["LICENSE"]
 dependencies = [
     "fastapi",
     "uvicorn",
@@ -16,11 +18,6 @@ dependencies = [
 
 [project.optional-dependencies]
 test = ["pytest", "httpx"]
-# openlog client (never installed in the viewer image, which uses requirements.txt + --no-deps)
-client = ["opentelemetry-sdk", "opentelemetry-exporter-otlp-proto-http"]
-pydantic-ai = ["openlog[client]", "pydantic-ai-slim"]
-langchain = ["openlog[client]", "openinference-instrumentation-langchain"]
-openai = ["openlog[client]", "openinference-instrumentation-openai"]
 
 [project.scripts]
 traceviewer = "traceviewer.__main__:main"
@@ -32,5 +29,6 @@ where = ["src"]
 traceviewer = ["templates/*.html", "static/*"]
 
 [tool.pytest.ini_options]
-pythonpath = ["src"]
-testpaths = ["tests"]
+pythonpath = ["src", "client/src"]
+testpaths = ["tests", "client/tests"]
+addopts = "--import-mode=importlib"

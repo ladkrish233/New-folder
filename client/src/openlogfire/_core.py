@@ -1,4 +1,4 @@
-"""configure() + instrument_*() + session(). Heavy imports stay lazy so `import openlog` is cheap."""
+"""configure() + instrument_*() + session(). Heavy imports stay lazy so `import openlogfire` is cheap."""
 
 from __future__ import annotations
 
@@ -10,10 +10,10 @@ from collections.abc import Iterator
 from pathlib import Path
 from typing import Any
 
-log = logging.getLogger("openlog")
+log = logging.getLogger("openlogfire")
 
 DEFAULT_ENDPOINT = "http://localhost:4318"
-_SESSION_KEY = "openlog.session_id"
+_SESSION_KEY = "openlogfire.session_id"
 _EXPORT_TIMEOUT_S = 3  # an unreachable viewer must not stall the app (or its exit flush)
 
 _provider: Any = None
@@ -21,8 +21,8 @@ _send_content = True
 
 
 def resolve_endpoint(endpoint: str | None = None) -> str:
-    """arg > OPENLOG_ENDPOINT > OTEL_EXPORTER_OTLP_ENDPOINT > localhost; always ends in /v1/traces."""
-    base = (endpoint or os.environ.get("OPENLOG_ENDPOINT") or os.environ.get("OTEL_EXPORTER_OTLP_ENDPOINT")
+    """arg > OPENLOGFIRE_ENDPOINT > OTEL_EXPORTER_OTLP_ENDPOINT > localhost; always ends in /v1/traces."""
+    base = (endpoint or os.environ.get("OPENLOGFIRE_ENDPOINT") or os.environ.get("OTEL_EXPORTER_OTLP_ENDPOINT")
             or DEFAULT_ENDPOINT).rstrip("/")
     return base if base.endswith("/v1/traces") else base + "/v1/traces"
 
@@ -59,10 +59,10 @@ def _session_processor() -> Any:
 
 
 def configure(endpoint: str | None = None, service_name: str | None = None, send_content: bool = True) -> None:
-    """Send OTel traces to an OpenLog viewer. Idempotent (later calls are ignored); never raises."""
+    """Send OTel traces to an openlogfire viewer. Idempotent (later calls are ignored); never raises."""
     global _provider, _send_content
     if _provider is not None:
-        log.debug("openlog.configure() already called; ignoring")
+        log.debug("openlogfire.configure() already called; ignoring")
         return
     try:
         from opentelemetry import trace
@@ -71,7 +71,7 @@ def configure(endpoint: str | None = None, service_name: str | None = None, send
         from opentelemetry.sdk.trace import TracerProvider
         from opentelemetry.sdk.trace.export import BatchSpanProcessor
     except ImportError as e:
-        raise ImportError("openlog.configure() needs the client extra: pip install 'openlog[client]'") from e
+        raise ImportError("openlogfire.configure() needs the OpenTelemetry SDK: pip install openlogfire") from e
     try:
         logging.getLogger("opentelemetry.exporter.otlp.proto.http.trace_exporter").addFilter(_LogOnce())
         provider = TracerProvider(resource=Resource.create({"service.name": resolve_service_name(service_name)}))
@@ -82,7 +82,7 @@ def configure(endpoint: str | None = None, service_name: str | None = None, send
         trace.set_tracer_provider(provider)
         _provider, _send_content = provider, send_content
     except Exception:  # telemetry must never take the app down
-        log.warning("openlog.configure() failed; tracing disabled", exc_info=True)
+        log.warning("openlogfire.configure() failed; tracing disabled", exc_info=True)
 
 
 def _ensure_provider() -> Any:
@@ -100,7 +100,7 @@ def instrument_pydantic_ai() -> None:
         from pydantic_ai import Agent
         from pydantic_ai.models.instrumented import InstrumentationSettings
     except ImportError as e:
-        raise ImportError("openlog.instrument_pydantic_ai() needs pydantic-ai: pip install 'openlog[pydantic-ai]'") from e
+        raise ImportError("openlogfire.instrument_pydantic_ai() needs pydantic-ai: pip install pydantic-ai") from e
     Agent.instrument_all(InstrumentationSettings(tracer_provider=_ensure_provider(), include_content=_send_content))
 
 
@@ -111,7 +111,7 @@ def _openinference(module: str, cls: str, extra: str) -> None:
         from openinference.instrumentation import TraceConfig
         instrumentor = getattr(import_module(module), cls)()
     except ImportError as e:
-        raise ImportError(f"openlog.instrument_{extra}() needs OpenInference: pip install 'openlog[{extra}]'") from e
+        raise ImportError(f"openlogfire.instrument_{extra}() needs OpenInference: pip install \"openlogfire[{extra}]\"") from e
     hide = not _send_content
     instrumentor.instrument(tracer_provider=_ensure_provider(),
                             config=TraceConfig(hide_inputs=hide, hide_outputs=hide))
