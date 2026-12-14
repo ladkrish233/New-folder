@@ -1,17 +1,19 @@
-{% macro icon(kind) -%}
-<svg class="k k-{{ kind }}" viewBox="0 0 16 16" aria-hidden="true">{% if kind == "agent" %}<path d="M8 2l5 3v6l-5 3-5-3V5z"/>{% elif kind == "llm" %}<path d="M8 2l1.5 4.5L14 8l-4.5 1.5L8 14l-1.5-4.5L2 8l4.5-1.5z"/>{% elif kind == "tool" %}<path d="M6 4L2 8l4 4M10 4l4 4-4 4"/>{% elif kind in ("retriever", "embedding") %}<circle cx="7" cy="7" r="4"/><path d="M10 10l3 3"/>{% else %}<circle cx="8" cy="8" r="2.5"/>{% endif %}</svg>
-{%- endmacro %}
-<div id="tree" class="tree"{% if poll %} data-poll{% endif %}>
-{% if hidden %}<div class="noise"><span>{{ hidden }} hidden span{{ '' if hidden == 1 else 's' }}</span> &middot; <button type="button" id="noise-toggle" class="linkbtn">Show all</button></div>{% endif %}
-{% for g in groups %}
-<div class="axis"><span class="axis-l">{{ g.start_ns|when }}</span>
-  <span class="axis-r"><span>0</span><span>{{ (g.total * 0.5)|int|dur }}</span><span>{{ g.total|dur }}</span></span></div>
-{% for r in g.rows %}{% set s = r.span %}{% set k = s.semantic_kind or "other" %}
-<div class="row" data-id="{{ s.span_id|hexid }}" {% if r.parent %}data-parent="{{ r.parent|hexid }}"{% endif %}{% if r.vparent %} data-vparent="{{ r.vparent|hexid }}"{% endif %}{% if r.noise %} data-noise="true"{% endif %}
-     data-error="{{ 'true' if s.error else 'false' }}" style="--depth:{{ r.depth }};--vdepth:{{ r.vdepth }}">
-  <span class="label">{% if r.has_kids %}<button class="toggle" aria-expanded="true" aria-label="Toggle children"></button>{% else %}<span class="toggle"></span>{% endif %}
-    {{ icon(k) }}<a class="spanlink" href="/traces/{{ s.trace_id|hexid }}/spans/{{ s.span_id|hexid }}" data-fragment="/traces/{{ s.trace_id|hexid }}/spans/{{ s.span_id|hexid }}/fragment">{{ s.name or "(unnamed)" }}</a>{% if r.sub %}<span class="sub">{{ r.sub }}</span>{% endif %}{% if s.error %}<span class="dot" title="error"></span>{% endif %}</span>
+<div id="tree" class="tree"{% if poll %} data-poll{% endif %}{% if expand %} data-expand{% endif %}>
+{% for g in groups %}<section class="grp" data-ts="{{ ((g.start_ns or 0) // 1000000) }}" data-svcs="{{ g.services }}" data-errors="{{ g.errors }}">
+{% for r in g.rows %}{% set s = r.span %}{% set k = s.semantic_kind or "other" %}{% set tin = (s.tokens_in or 0) + r.tok_in %}{% set tout = (s.tokens_out or 0) + r.tok_out %}
+<div class="row{% if r.parent and not expand %} hidden{% endif %}" data-id="{{ s.span_id|hexid }}" {% if r.parent %}data-parent="{{ r.parent|hexid }}"{% endif %}{% if r.noise %} data-noise="true"{% endif %}
+     data-ts="{{ ((s.start_ns or 0) // 1000000) }}" data-error="{{ 'true' if s.error else 'false' }}">
+  <span class="time">{{ s.start_ns|clock }}</span>
+  <span class="svc" style="--h:{{ s.service_name|hue }}" title="{{ s.service_name or '-' }}">{{ s.service_name or "-" }}</span>
+  <span class="label">{% for c in r.guides %}<i class="ind{{ ' c' if c }}{{ ' el' if loop.last }}"></i>{% endfor %}
+    {% if r.has_kids %}<button class="box{{ ' err' if r.err_desc or s.error }}" data-n="{{ r.descendants }}" aria-expanded="{{ 'true' if expand else 'false' }}" aria-label="Toggle children">{{ '-' if expand else '+' }}{{ r.descendants }}</button>{% endif %}
+    <svg class="k k-{{ k }}{{ ' err' if s.error }}" viewBox="0 0 16 16" aria-hidden="true"><path d="M8 1.5l6.5 6.5L8 14.5 1.5 8z"/></svg>
+    <a class="spanlink" href="/traces/{{ s.trace_id|hexid }}/spans/{{ s.span_id|hexid }}" data-fragment="/traces/{{ s.trace_id|hexid }}/spans/{{ s.span_id|hexid }}/fragment">{{ s.name or "(unnamed)" }}</a>{% if r.sub %}<span class="sub">{{ r.sub }}</span>{% endif %}</span>
+  <span class="pills">{% if s.error %}<span class="pill exc">exception</span>{% endif %}
+    {% if tin or tout %}<span class="pill tok" title="{{ 'Sum over descendants and self' if r.has_kids else 'Tokens' }}">{% if r.has_kids %}&sum; {% endif %}&#8599;{{ tin }} &#8601;{{ tout }}</span>{% endif %}
+    {% if k == "llm" %}<span class="pill llm"><i></i>LLM</span>{% endif %}
+    {% if s.scope_name %}<span class="pill scope" title="{{ s.scope_name }}">{{ s.scope_name }}</span>{% endif %}</span>
   <span class="track"><span class="bar" style="left:{{ '%.2f'|format(r.left) }}%;width:{{ '%.2f'|format(r.width) }}%"></span></span>
   <span class="dur">{{ r.dur|dur }}</span>
-</div>{% endfor %}{% endfor %}
+</div>{% endfor %}</section>{% endfor %}
 </div>

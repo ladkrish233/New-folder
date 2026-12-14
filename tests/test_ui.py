@@ -50,26 +50,15 @@ def client(tmp_path):
     store.close()
 
 
-def test_list_page_rows_and_filters(client):
+def test_live_page_has_toolbar_histogram_and_collapsed_roots(client):
     html = client.get("/").text
-    assert "root1" in html and "root2" in html
-    only_b = client.get("/", params={"service": "svc-b"}).text
-    assert "root2" in only_b and "root1" not in only_b
-    errs = client.get("/", params={"error_only": "on"}).text
-    assert "root1" in errs and "root2" not in errs
-    assert "root2" in client.get("/", params={"q": "root2"}).text
-    assert "root1" not in client.get("/", params={"q": "root2"}).text
-
-
-def test_trace_page_tree_errors_waterfall(client):
-    html = client.get(f"/traces/{tid(1).hex()}").text
-    for n in ("root1", "llm call", "tool", "nested"):
-        assert n in html
-    assert html.count('data-error="true"') == 1
-    assert html.count('class="bar"') == 4
-    assert f'data-parent="{sid(2).hex()}"' in html  # nested under llm call
-    assert f"/traces/{tid(1).hex()}/spans/{sid(2).hex()}" in html
-    assert client.get(f"/traces/{tid(9).hex()}").status_code == 404
+    for h in ('id="q"', 'id="range"', 'id="filter"', 'id="hist-svg"', 'id="collapse"', 'id="live"'):
+        assert h in html
+    assert "root1" in html and "root2" in html and '<option>svc-b</option>' in html
+    assert html.count('data-parent=') == 3  # children are server-rendered but start hidden
+    assert html.count('class="row hidden"') == 3 and html.count('class="row"') == 2
+    assert 'data-errors="1"' in html and 'data-svcs="svc-a"' in html
+    assert 'data-theme="dark"' in client.get("/?theme=dark").text and "data-theme" not in html
 
 
 def test_span_page_llm_first(client):
@@ -78,7 +67,7 @@ def test_span_page_llm_first(client):
               "gpt-x", "11", "22", "0.5"):
         assert s in html
     assert "hello &lt;b&gt;" in html  # escaped
-    assert "<details" in html and "<details open" not in html.split("Raw attributes")[1][:50]
+    assert "Pretty" in html and "Tool calls" in html and 'class="jt"' in html
 
 
 def test_span_page_exception_and_raw_attrs(client):
@@ -127,30 +116,30 @@ def traj_client(tmp_path):
 
 def test_trace_page_is_one_plain_span_tree(traj_client):
     html = traj_client.get(f"/traces/{tid(7).hex()}").text
-    assert html.count('class="row"') == 5 and html.count('class="bar"') == 5
-    assert "Turn 1" not in html and "Step 1" not in html and "turn-head" not in html
+    assert html.count('class="row"') == 5 and html.count('class="bar"') == 5  # trace page starts expanded
+    assert "Turn 1" not in html and "turn-head" not in html
     for kind in ("agent", "llm", "tool"):
-        assert f'class="k k-{kind}"' in html
+        assert f'class="k k-{kind}' in html
     assert '<span class="sub">m1</span>' in html  # model muted after the name
     assert "what is x?" not in html  # message content stays behind the side panel
-    assert html.count('data-error="true"') == 1 and html.count('class="dot"') == 1
+    assert html.count('data-error="true"') == 1 and 'class="box err" data-n="3"' in html  # red +N: a child errored
+    assert html.count('class="pill llm"') == 2 and "&sum; &#8599;12 &#8601;14" in html  # parent sums descendants
     assert f'data-fragment="/traces/{tid(7).hex()}/spans/{sid(3).hex()}/fragment"' in html
     assert f'data-parent="{sid(1).hex()}"' in html and 'aria-expanded="true"' in html
 
 
-def test_list_page_is_a_simple_table(client):
-    html = client.get("/").text
-    for h in ("Time (UTC)", "Root", "Service", "Duration", "Spans", "Errors"):
-        assert f"<th" in html and h in html
-    assert "Auto-refresh" not in html and "From (ns)" not in html
-
-
-def test_span_detail_status_line_and_facts(client):
+def test_span_detail_header_pills_tabs_and_facts(client):
     html = client.get(f"/traces/{tid(1).hex()}/spans/{sid(2).hex()}/fragment").text
-    assert 'class="status"' in html and "llm" in html and 'class="facts"' in html
-    assert 'class="bubble"' in html and "<details class=\"tool\"" in html
+    for s in ("<b>Span:</b> llm call", "Service Name", "Trace ID", "Span ID", "Time span", "Duration",
+              "Details", "Exception Traceback", "Raw Data", "Pretty", "JSON", 'class="facts"', "Attributes"):
+        assert s in html
+    assert 'class="card system"' in html and 'class="card user"' in html and 'class="card assistant"' in html
+    assert "<details class=\"tool\"" in html and 'class="banner"' not in html
+    assert 'data-act="close"' in html
     err = client.get(f"/traces/{tid(1).hex()}/spans/{sid(3).hex()}/fragment").text
-    assert err.index("exception") < err.index("Raw attributes") and 'class="err">error' in err
+    assert 'class="banner">exception' in err and "ValueError" in err and "Traceback: line 1" in err
+    assert "4 items" in err  # attributes tree
+    assert 'data-act="close"' not in client.get(f"/traces/{tid(1).hex()}/spans/{sid(3).hex()}").text
 
 
 @pytest.fixture
@@ -173,7 +162,7 @@ def test_session_embed_shows_every_turn_of_the_conversation_without_a_top_bar(se
     assert r.status_code == 200
     html = r.text
     assert "chat a" in html and "chat b" in html and "other" not in html
-    assert html.count('class="axis"') == 2  # one time axis per trace
+    assert html.count('class="grp"') == 2  # one block per trace
     assert 'class="top"' not in html
     assert f"/traces/{tid(1).hex()}/spans/{sid(2).hex()}/fragment" in html
     assert f"/traces/{tid(2).hex()}/spans/{sid(4).hex()}/fragment" in html
@@ -218,7 +207,7 @@ def test_is_noise(name, kw, leaf, noise):
     assert is_noise(_s(name, **kw), leaf) is noise
 
 
-def test_noise_is_hidden_by_default_and_kept_children_are_promoted(tmp_path):
+def test_noise_spans_are_plain_children_in_the_collapsed_trace(tmp_path):
     store = Store(tmp_path / "n.db")
     store.upsert_spans([
         span(1, 1, name="invoke_agent", semantic_kind="agent", session_id="c"),
@@ -227,6 +216,7 @@ def test_noise_is_hidden_by_default_and_kept_children_are_promoted(tmp_path):
     ])
     c = TestClient(create_app(Config(db_path=str(tmp_path / "n.db")), store=store))
     html = c.get("/sessions/c/embed").text
-    assert "1 hidden span" in html and "Show all" in html and html.count('data-noise="true"') == 1
-    assert f'data-vparent="{sid(1).hex()}"' in html  # chat x promoted under the agent
+    assert "hidden span" not in html and html.count('data-noise="true"') == 1
+    assert 'class="box" data-n="2"' in html  # root counts every descendant
+    assert f'data-parent="{sid(2).hex()}"' in html and 'id="f-noise"' in html  # nested under the noise span
     store.close()

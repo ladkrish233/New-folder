@@ -1,12 +1,10 @@
 {% extends "base.html" %}{% block title %}Trace {{ trace_id }}{% endblock %}
 {% block bodyclass %}fixed{% endblock %}
 {% block main %}
+<div class="toolbar"><a href="/" class="back">&larr; Traces</a><span class="mono id">{{ trace_id[:16] }}</span><span class="meta">{{ n }} spans &middot; {{ total_ns|dur }}</span>
+  <span class="grow"></span><input type="search" id="q" placeholder="Search your spans..." aria-label="Search spans"></div>
 <div class="frame" id="frame">
-<main class="center">
-<div class="bar-top"><a href="/">&larr; Traces</a><span class="mono id">{{ trace_id[:16] }}</span><span class="meta">{{ n }} spans &middot; {{ total_ns|dur }}</span>
-  <span class="grow"></span><input type="search" id="q" placeholder="Filter spans" aria-label="Filter spans"></div>
-<div id="views">{% include "_tree.html" %}</div>
-</main>
+<main class="center"><div id="views">{% include "_tree.html" %}</div></main>
 {% include "_panel.html" %}
 </div>
 {% endblock %}

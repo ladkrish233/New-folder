@@ -127,7 +127,7 @@ def test_ingested_trace_is_tree_classified_tokened_and_rendered(env, kind, gz):
     html = env.get(f"/traces/{tid}/spans/{CHAT1.hex()}").text
     order = [html.index(x) for x in (SYSTEM, "weather in Paris", "get_weather")]
     assert order == sorted(order)
-    assert "Messages" in html
+    assert "Pretty" in html
     assert "Sunny in Paris." in env.get(f"/traces/{tid}/spans/{CHAT2.hex()}").text
 
     # and the tool call with args and result
@@ -157,8 +157,8 @@ def test_error_span_is_flagged_and_filterable(env):
         "exception.type": "ValueError", "exception.message": "kaput"})))
     summary = env.get(f"/api/traces/{T2.hex()}").json()["summary"]
     assert summary["error_count"] == 1
-    page = env.get("/", params={"error_only": "on"}).text
-    assert "boom" in page and "invoke_agent demo" not in page
+    page = env.get("/").text  # errors-only is a client-side filter over per-trace error counts
+    assert "boom" in page and 'data-errors="1"' in page and 'data-errors="0"' in page
     assert "kaput" in env.get(f"/traces/{T2.hex()}/spans/{BAD.hex()}").text
 
 

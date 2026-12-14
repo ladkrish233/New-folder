@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import json
 import re
+import zlib
+from dataclasses import asdict
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -13,7 +15,6 @@ from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 
 from .api import _hex, get_store
-from .models import TraceFilter
 from .store import Store
 
 HERE = Path(__file__).parent
@@ -45,34 +46,49 @@ def _when(ns: int | None) -> str:
     return "-" if ns is None else datetime.fromtimestamp(ns / 1e9, timezone.utc).strftime("%Y-%m-%d %H:%M:%S")
 
 
+def _clock(ns: int | None, ms: bool = False) -> str:
+    if ns is None:
+        return "-"
+    t = datetime.fromtimestamp(ns / 1e9, timezone.utc)
+    return t.strftime("%H:%M:%S") + (f".{t.microsecond // 1000:03d}" if ms else "")
+
+
 templates.env.filters["ms"] = _ms
 templates.env.filters["dur"] = _human
 templates.env.filters["when"] = _when
+templates.env.filters["clock"] = _clock
 templates.env.filters["hexid"] = lambda b: b.hex()
+templates.env.filters["hue"] = lambda name: zlib.crc32((name or "?").encode()) % 360  # stable colour per service
+LIVE_TRACES = 60  # newest traces rendered on the live page; older ones stay reachable by /traces/{id}
 
 
-def _int(v: str | None) -> int | None:
-    return int(v) if v and v.strip().lstrip("-").isdigit() else None
+def _services(groups: list[dict]) -> list[str]:
+    return sorted({n for g in groups for n in g["services"].split("|")})
+
+
+def _theme(theme: str) -> str:
+    return theme if theme in ("dark", "light") else ""
 
 
 @router.get("/", response_class=HTMLResponse)
-def trace_list(request: Request, store: Store = Depends(get_store), service: str = "",
-               q: str = "", error_only: str = "", start_ns: str = "", end_ns: str = ""):
-    f = TraceFilter(_int(start_ns), _int(end_ns), service or None, bool(error_only), q or None)
-    form = dict(service=service, q=q, error_only=error_only, start_ns=start_ns, end_ns=end_ns)
-    return templates.TemplateResponse(request, "list.html",
-                                      {"traces": store.list_traces(f), "form": form})
+def trace_list(request: Request, theme: str = "", store: Store = Depends(get_store)):
+    """Live view: newest traces, oldest first, each collapsed to its root row."""
+    recent = list(reversed(store.list_traces()[:LIVE_TRACES]))
+    groups = [_group(*_rows(spans), spans) for spans in (store.get_trace(t.trace_id) for t in recent)]
+    return templates.TemplateResponse(request, "live.html", {
+        "groups": groups, "services": _services(groups), "theme": _theme(theme), "embed": False, "range": "3600", "poll": True,
+        "title": "Live", "expand": False})
 
 
 @router.get("/traces/{trace_id}", response_class=HTMLResponse)
-def trace_detail(request: Request, trace_id: str, store: Store = Depends(get_store)):
+def trace_detail(request: Request, trace_id: str, theme: str = "", store: Store = Depends(get_store)):
     spans = store.get_trace(_hex(trace_id))
     if not spans:
         raise HTTPException(404, "trace not found")
     rows, total = _rows(spans)
     return templates.TemplateResponse(request, "trace.html", {
         "trace_id": trace_id, "groups": [_group(rows, total, spans)], "n": len(rows), "total_ns": total,
-        "hidden": sum(r["noise"] for r in rows)})
+        "theme": _theme(theme), "expand": True, "poll": False})
 
 
 @router.get("/sessions/{session_id}/embed", response_class=HTMLResponse)
@@ -85,10 +101,9 @@ def session_embed(request: Request, session_id: str, theme: str = "",
         rows, total = _rows(spans)
         groups.append(_group(rows, total, spans))
     origins = request.app.state.config.embed_origins
-    resp = templates.TemplateResponse(request, "embed.html", {
-        "session_id": session_id, "groups": groups, "n": sum(len(g["rows"]) for g in groups),
-        "hidden": sum(r["noise"] for g in groups for r in g["rows"]),
-        "theme": theme if theme in ("dark", "light") else ""})
+    resp = templates.TemplateResponse(request, "live.html", {
+        "groups": groups, "services": _services(groups), "theme": _theme(theme), "embed": True, "range": "0", "poll": True,
+        "title": f"Session {session_id}", "expand": False})
     resp.headers["Content-Security-Policy"] = "frame-ancestors " + (" ".join(origins) or "'none'")
     return resp
 
@@ -96,7 +111,9 @@ def session_embed(request: Request, session_id: str, theme: str = "",
 def _group(rows: list[dict], total: int, spans) -> dict:
     """One trace = one block of rows on its own time axis."""
     starts = [s.start_ns for s in spans if s.start_ns is not None]
-    return dict(rows=rows, total=total, start_ns=min(starts, default=None))
+    return dict(rows=rows, total=total, start_ns=min(starts, default=None),
+                services="|".join(sorted({r["span"].service_name or "-" for r in rows})),
+                errors=sum(bool(r["span"].error) for r in rows))
 
 
 def _sub(s) -> str | None:
@@ -143,24 +160,32 @@ def _rows(spans) -> tuple[list[dict], int]:
     rows: list[dict] = []
     done: set[bytes] = set()
 
-    def walk(items, parent, depth, vparent=None, vdepth=0):  # depth-first so children follow their parent
-        for s in items:
+    def walk(items, parent, depth, pg=()):  # depth-first so children follow their parent
+        for i, s in enumerate(items):
             if s.span_id in done:  # cycle guard
                 continue
             done.add(s.span_id)
             st = (s.start_ns if s.start_ns is not None else t0) - t0
             en = (s.end_ns if s.end_ns is not None else t0 + st) - t0
-            noise = is_noise(s, s.span_id not in kids)
-            # vparent/vdepth place the row in the noise-free tree: kept children are promoted past hidden spans.
+            g = pg + (i < len(items) - 1,) if depth else ()  # tree guides: does the line continue below?
             rows.append(dict(span=s, depth=depth, sub=_sub(s), dur=_dur(s), has_kids=s.span_id in kids,
-                             parent=parent, left=100 * st / total, noise=noise, vparent=vparent, vdepth=vdepth,
+                             parent=parent, left=100 * st / total, guides=g, descendants=0, err_desc=0,
+                             tok_in=0, tok_out=0, noise=is_noise(s, s.span_id not in kids),
                              width=max(100 * (en - st) / total, 0.5)))
-            walk(kids.get(s.span_id, []), s.span_id, depth + 1,
-                 vparent if noise else s.span_id, vdepth if noise else vdepth + 1)
+            walk(kids.get(s.span_id, []), s.span_id, depth + 1, g)
 
     walk(kids.get(None, []), None, 0)
     for s in spans:  # self-parent / cycles are unreachable from roots: show them as roots
         walk([s], None, 0)
+    # Roll descendants up: children follow their parent, so a reverse pass sees every child first.
+    at = {r["span"].span_id: r for r in rows}
+    for r in reversed(rows):
+        p = at.get(r["parent"])
+        if p:
+            p["descendants"] += r["descendants"] + 1
+            p["err_desc"] += r["err_desc"] + bool(r["span"].error)
+            p["tok_in"] += r["tok_in"] + (r["span"].tokens_in or 0)
+            p["tok_out"] += r["tok_out"] + (r["span"].tokens_out or 0)
     return rows, total
 
 
@@ -207,7 +232,15 @@ def _view(content: dict, name: str | None, attrs: dict) -> dict:
     return out
 
 
-def _span_ctx(trace_id: str, span_id: str, store: Store) -> dict:
+_RESERVED = ("code.", "exception.", "logfire.", "otel.", "telemetry.", "gen_ai.")
+
+
+def _args(attrs: dict) -> dict:
+    """Caller-supplied attributes, without instrumentation plumbing (Logfire's 'Arguments')."""
+    return {k: v for k, v in attrs.items() if not k.startswith(_RESERVED)}
+
+
+def _span_ctx(trace_id: str, span_id: str, store: Store, standalone: bool = False) -> dict:
     sid = _hex(span_id)
     tid = _hex(trace_id)
     span = next((s for s in store.get_trace(tid) if s.span_id == sid), None)
@@ -219,15 +252,19 @@ def _span_ctx(trace_id: str, span_id: str, store: Store) -> dict:
     content = _loads(raw)
     content = _view(content, span.name, attrs) if isinstance(content, dict) else ({"raw": raw} if raw else {})
     exc = {k: attrs.get(f"exception.{k}") for k in ("type", "message", "stacktrace")}
+    raw_span = {k: v.hex() if isinstance(v, bytes) else v for k, v in asdict(span).items()
+                if k not in ("attributes", "resource", "content") and v is not None}
+    raw_span.update(attributes=attrs or span.attributes, resource=_loads(span.resource) or span.resource,
+                    content=content or None)
     return {
-        "trace_id": trace_id, "span": span, "content": content,
-        "exc": exc if any(exc.values()) else None,
-        "attrs": json.dumps(attrs, indent=2, default=str) if attrs else (span.attributes or "")}
+        "trace_id": trace_id, "span": span, "content": content, "attrs": attrs, "args": _args(attrs), "standalone": standalone,
+        "exc": exc if any(exc.values()) else None, "dur_ns": _dur(span),
+        "raw": json.dumps(raw_span, indent=2, default=str), "span_url": f"/traces/{trace_id}/spans/{span_id}"}
 
 
 @router.get("/traces/{trace_id}/spans/{span_id}", response_class=HTMLResponse)
 def span_detail(request: Request, trace_id: str, span_id: str, store: Store = Depends(get_store)):
-    return templates.TemplateResponse(request, "span.html", _span_ctx(trace_id, span_id, store))
+    return templates.TemplateResponse(request, "span.html", _span_ctx(trace_id, span_id, store, True))
 
 
 @router.get("/traces/{trace_id}/spans/{span_id}/fragment", response_class=HTMLResponse)

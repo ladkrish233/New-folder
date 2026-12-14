@@ -1,16 +1,43 @@
+{% from "_json.html" import tree %}
 {% set k = span.semantic_kind or "span" %}
-<h1>{{ span.name or "(unnamed)" }}</h1>
-<p class="status">{{ ((span.end_ns - span.start_ns) if span.end_ns is not none and span.start_ns is not none else none)|dur }} &middot; {{ k }} &middot; {% if span.error %}<span class="err">error</span>{% else %}ok{% endif %}</p>
-{% if exc %}<section class="exception"><p><b>{{ exc.type }}</b>{% if exc.message %}: {{ exc.message }}{% endif %}</p>{% if exc.stacktrace %}<pre>{{ exc.stacktrace }}</pre>{% endif %}</section>{% endif %}
-{% if content.messages %}<section><h2>Messages</h2>
-{% for m in content.messages %}<div class="msg {{ m.role }}"><span class="role">{{ m.role }}</span><div class="bubble">{{ m.content if m.content is string else m.content|tojson }}</div></div>{% endfor %}</section>{% endif %}
-{% if content.tool_calls %}<section><h2>Tool calls</h2>
-{% for c in content.tool_calls %}<details class="tool"><summary>{{ c.name }}</summary>
-<span class="role">arguments</span><pre>{{ c.args if c.args is string else c.args|tojson(2) }}</pre>
-<span class="role">result</span><pre>{{ c.result if c.result is string else c.result|tojson(2) }}</pre></details>{% endfor %}</section>{% endif %}
-{% if content.raw %}<section><h2>Content</h2><pre>{{ content.raw }}</pre></section>{% endif %}
+<header class="ph"><svg class="k k-{{ k }}{{ ' err' if span.error }}" viewBox="0 0 16 16" aria-hidden="true"><path d="M8 1.5l6.5 6.5L8 14.5 1.5 8z"/></svg>
+  <h1><b>Span:</b> {{ span.name or "(unnamed)" }}</h1>
+  {% if not standalone %}<span class="grow"></span>
+  <button class="iconbtn" data-copy="{{ span_url }}" aria-label="Copy link to span" title="Copy link"><svg class="ic" viewBox="0 0 16 16"><path d="M6.5 9.5l3-3M7 4.5l1-1a2.5 2.5 0 013.5 3.5l-1 1M9 11.5l-1 1A2.5 2.5 0 014.5 9l1-1"/></svg></button>
+  <button class="iconbtn" data-act="close" aria-label="Close" title="Close"><svg class="ic" viewBox="0 0 16 16"><path d="M4 4l8 8M12 4l-8 8"/></svg></button>{% endif %}</header>
+{% if span.error %}<div class="banner">exception</div>{% endif %}
+<div class="pills-row">
+  <span class="pill"><i>Service Name</i> {{ span.service_name or "-" }}</span>
+  <span class="pill"><i>Trace ID</i> #{{ span.trace_id|hexid }} <button class="cp" data-copy="{{ span.trace_id|hexid }}" aria-label="Copy trace id">&#10064;</button></span>
+  <span class="pill"><i>Span ID</i> #{{ span.span_id|hexid }} <button class="cp" data-copy="{{ span.span_id|hexid }}" aria-label="Copy span id">&#10064;</button></span>
+  <span class="pill"><i>Date</i> {{ (span.start_ns|when)[:10] }}</span>
+  <span class="pill"><i>Time span</i> {{ span.start_ns|clock(true) }} to {{ span.end_ns|clock(true) }}</span>
+  <span class="pill"><i>Duration</i> {{ dur_ns|dur }}</span></div>
+<div class="tabs" role="tablist"><button role="tab" data-tab="details" aria-selected="true">Details</button><button role="tab" data-tab="exc" aria-selected="false">Exception Traceback</button><button role="tab" data-tab="raw" aria-selected="false">Raw Data</button></div>
+
+<div class="tabp" data-pane="details">
+{% if content.messages or content.tool_calls %}
+<div class="seg" role="group"><button data-view="pretty" aria-pressed="true">&#10024; Pretty</button><button data-view="json" aria-pressed="false">{&#8239;} JSON</button></div>
+<div class="view" data-viewpane="pretty">
+{% for m in content.messages %}<div class="card {{ m.role }}"><div class="ch"><span>{{ m.role }} <i>{{ '&#8601;'|safe if m.role in ('assistant', 'tool') else '&#8599;'|safe }}</i></span><button class="cp" data-copy="{{ m.content if m.content is string else m.content|tojson }}" aria-label="Copy message">&#10064;</button></div>
+  <div class="bubble">{{ m.content if m.content is string else m.content|tojson }}</div></div>{% endfor %}
+{% for c in content.tool_calls %}<div class="card assistant"><div class="ch"><span>assistant <i>&#8601;</i></span></div>
+  <div class="bubble"><div class="lbl">Tool calls</div><details class="tool" open><summary>{{ c.name }}</summary>
+  <div class="lbl">arguments</div>{{ tree(c.args) }}<div class="lbl">result</div>{{ tree(c.result) }}</details></div></div>{% endfor %}
+</div>
+<div class="view" data-viewpane="json" hidden>{{ tree(content) }}</div>
+{% endif %}
+{% if content.raw %}<h2>Content</h2><pre>{{ content.raw }}</pre>{% endif %}
 {% if span.model or span.tokens_in is not none or span.tokens_out is not none or span.cost is not none %}<dl class="facts">
 {% if span.model %}<div><dt>Model</dt><dd class="mono">{{ span.model }}</dd></div>{% endif %}
 {% if span.tokens_in is not none or span.tokens_out is not none %}<div><dt>Tokens in / out</dt><dd class="mono">{{ span.tokens_in if span.tokens_in is not none else "-" }} / {{ span.tokens_out if span.tokens_out is not none else "-" }}</dd></div>{% endif %}
 {% if span.cost is not none %}<div><dt>Cost</dt><dd class="mono">${{ '%.4f'|format(span.cost) }}</dd></div>{% endif %}</dl>{% endif %}
-<details class="attrs"><summary>Raw attributes</summary><pre>{{ attrs }}</pre></details>
+{% if args %}<h2>Arguments</h2>{{ tree(args) }}{% endif %}
+<details class="sec" open><summary>Attributes</summary>{% if attrs %}{{ tree(attrs) }}{% else %}<p class="empty">No attributes.</p>{% endif %}</details>
+</div>
+
+<div class="tabp" data-pane="exc" hidden>
+{% if exc %}<p class="exctitle"><b>{{ exc.type }}</b>{% if exc.message %}: {{ exc.message }}{% endif %}</p>{% if exc.stacktrace %}<pre>{{ exc.stacktrace }}</pre>{% endif %}
+{% else %}<p class="empty">No exception recorded.</p>{% endif %}</div>
+
+<div class="tabp" data-pane="raw" hidden><pre>{{ raw }}</pre></div>

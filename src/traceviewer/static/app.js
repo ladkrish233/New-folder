@@ -1,45 +1,98 @@
-// Span tree: collapse, filter, detail panel (resizable), live refresh. No framework.
+// Live view: collapsed trace list, search/range/filter, histogram, details panel (resizable), polling. No framework.
 (function () {
   var $ = function (id) { return document.getElementById(id); };
-  var poll = $("poll");
-  if (poll) setInterval(function () { if (poll.checked) location.reload(); }, 5000);
-
   var frame = $("frame"), views = $("views");
   if (!frame) return;
-  var collapsed = {}, selected = null, query = "", showAll = false;
+  var open = {}, selected = null, query = "", noNoise = false, errOnly = false, svc = "", range = 0, live = true;
+  var q = $("q"), tree = function () { return $("tree"); };
+  var expandAll = function () { return !!tree().hasAttribute("data-expand"); };
+  var rangeEl = $("range");
+  if (rangeEl) { range = +rangeEl.dataset.default || 0; rangeEl.value = String(range); }
 
-  // One pass in row order: a row hides when its parent is hidden or collapsed; the filter wins over collapse.
+  function rows() { return tree().querySelectorAll(".row"); }
+  var pad = function (n, w) { return String(n).padStart(w || 2, "0"); };
+  var hms = function (ms) { var d = new Date(ms); return pad(d.getUTCHours()) + ":" + pad(d.getUTCMinutes()) + ":" + pad(d.getUTCSeconds()); };
+
+  // Group-level filters (range, service, errors); row-level: search, collapse, noise.
   function layout() {
-    var hide = {}, tree = $("tree");
-    tree.classList.toggle("all", showAll);
-    var tg = $("noise-toggle"); if (tg) tg.textContent = showAll ? "Hide noise" : "Show all";
-    document.querySelectorAll("#tree .row").forEach(function (r) {
-      var p = showAll ? r.dataset.parent : r.dataset.vparent, id = r.dataset.id, name = r.textContent.toLowerCase();
-      hide[id] = !!p && (hide[p] || !!collapsed[p]);
-      r.classList.toggle("hidden", !query && hide[id]);
-      r.classList.toggle("nomatch", !!query && name.indexOf(query) < 0);
-      r.classList.toggle("selected", r.dataset.id === selected);
-      var t = r.querySelector("button.toggle");
-      if (t) t.setAttribute("aria-expanded", String(!collapsed[id]));
+    var t = tree(), now = Date.now(), cut = range ? now - range * 1000 : 0, hide = {};
+    t.classList.toggle("nonoise", noNoise);
+    var shown = 0, total = 0;
+    t.querySelectorAll(".grp").forEach(function (g) {
+      var ok = (!cut || +g.dataset.ts >= cut) && (!svc || g.dataset.svcs.split("|").indexOf(svc) >= 0) && (!errOnly || +g.dataset.errors > 0);
+      g.classList.toggle("out", !ok);
+      var any = false;
+      g.querySelectorAll(".row").forEach(function (r) {
+        var id = r.dataset.id, p = r.dataset.parent;
+        hide[id] = !!p && (hide[p] || !(open[p] || (expandAll() && open[p] !== false)));
+        r.classList.toggle("hidden", !query && hide[id]);
+        r.classList.toggle("nomatch", !!query && r.textContent.toLowerCase().indexOf(query) < 0);
+        r.classList.toggle("selected", id === selected);
+        var b = r.querySelector("button.box");
+        if (b) { var o = !!(open[id] || (expandAll() && open[id] !== false)); b.setAttribute("aria-expanded", String(o)); b.textContent = (o ? "-" : "+") + b.dataset.n; if (o) any = true; }
+      });
+      g.classList.toggle("open", any || (expandAll() && g.querySelector(".box") === null));
+      if (ok) { shown++; total += g.querySelectorAll(".row").length; }
     });
+    var st = $("status");
+    if (st) {
+      var lbl = { 300: "5 minutes", 3600: "hour", 86400: "24 hours" }[range];
+      st.textContent = (range ? "Showing records from the last " + lbl : "Showing all records") + " · " + shown + " trace" + (shown === 1 ? "" : "s") + ", " + total + " spans";
+    }
+    histogram(cut);
   }
+
+  // Span count over time, error part in red. Buckets span the selected window (or the data extent for "all").
+  function histogram(cut) {
+    var svgEl = $("hist-svg"); if (!svgEl) return;
+    var pts = [], lo = Infinity, hi = -Infinity;
+    tree().querySelectorAll(".grp:not(.out) .row").forEach(function (r) { var ts = +r.dataset.ts; pts.push([ts, r.dataset.error === "true"]); lo = Math.min(lo, ts); hi = Math.max(hi, ts); });
+    var now = Date.now(); if (cut) { lo = cut; hi = now; } else if (!pts.length) { lo = now - 6e4; hi = now; }
+    if (hi - lo < 6e4) { hi = lo + 6e4; }
+    var N = 80, w = (hi - lo) / N, tot = new Array(N).fill(0), err = new Array(N).fill(0);
+    pts.forEach(function (p) { var i = Math.min(N - 1, Math.floor((p[0] - lo) / w)); if (i < 0) return; tot[i]++; if (p[1]) err[i]++; });
+    var max = Math.max.apply(null, tot.concat([1])), out = "", bw = 1000 / N;
+    tot.forEach(function (n, i) {
+      if (!n) return;
+      var h = 52 * n / max, eh = 52 * err[i] / max, x = i * bw + 1;
+      out += '<rect class="hb" x="' + x + '" y="' + (56 - h) + '" width="' + (bw - 2) + '" height="' + h + '"/>';
+      if (err[i]) out += '<rect class="hb e" x="' + x + '" y="' + (56 - eh) + '" width="' + (bw - 2) + '" height="' + eh + '"/>';
+    });
+    svgEl.innerHTML = out; $("hist-max").textContent = max;
+    var ax = "", fmt = function (ms) { var d = new Date(ms); return pad(d.getUTCMonth() + 1) + "-" + pad(d.getUTCDate()) + " " + hms(ms); };
+    for (var i = 0; i < 5; i++) ax += "<span>" + fmt(lo + (hi - lo) * i / 4) + "</span>";
+    $("hist-x").innerHTML = ax;
+  }
+
   layout();
-  var q = $("q");
+  var host = views.closest(".center"); host.scrollTop = host.scrollHeight;
   if (q) q.addEventListener("input", function () { query = q.value.trim().toLowerCase(); layout(); });
+  if (rangeEl) rangeEl.addEventListener("change", function () { range = +rangeEl.value; layout(); });
+  var fs = $("f-svc"), fe = $("f-err"), fn = $("f-noise");
+  if (fs) fs.addEventListener("change", function () { svc = fs.value; layout(); });
+  if (fe) fe.addEventListener("change", function () { errOnly = fe.checked; layout(); });
+  if (fn) fn.addEventListener("change", function () { noNoise = fn.checked; layout(); });
+  var col = $("collapse"); if (col) col.addEventListener("click", function () { open = {}; rows().forEach(function (r) { open[r.dataset.id] = false; }); layout(); });
+  var lv = $("live"); if (lv) lv.addEventListener("click", function () { live = !live; lv.setAttribute("aria-pressed", String(live)); $("live-t").textContent = live ? "Disconnect" : "Connect"; });
+  addEventListener("keydown", function (e) {
+    if (e.key === "/" && q && !/^(INPUT|SELECT|TEXTAREA)$/.test(document.activeElement.tagName)) { e.preventDefault(); q.focus(); }
+    if (e.key === "Escape") { if (document.activeElement === q) q.blur(); setOpen(false); }
+  });
 
   var panel = $("panel"), pane = $("pane"), handle = $("handle"), KEY = "tv.panelW", MIN = 300, token = 0;
   var clamp = function (w) { return Math.max(MIN, Math.min(w, innerWidth * 0.7)); };
   var saved = null;
   try { saved = parseFloat(localStorage.getItem(KEY)); } catch (e) {}
   var width = clamp(saved > 0 ? saved : innerWidth * 0.45);
-  var apply = function () { frame.style.setProperty("--panel-w", width + "px"); handle.style.left = (innerWidth - width - 4) + "px"; };
+  var apply = function () { frame.style.setProperty("--panel-w", width + "px"); };
   apply();
   addEventListener("resize", function () { width = clamp(width); apply(); });
-  function setOpen(open) {
+  function setOpen(o) {
+    if (o === frame.hasAttribute("data-open")) return;
     frame.classList.add("animating");
-    frame.toggleAttribute("data-open", open);
+    frame.toggleAttribute("data-open", o);
     setTimeout(function () { frame.classList.remove("animating"); }, 250);
-    if (!open) { selected = null; layout(); }
+    if (!o) { selected = null; layout(); }
   }
   function show(row) {
     var my = ++token;
@@ -51,15 +104,30 @@
       .catch(function () { if (my === token) pane.innerHTML = '<div class="empty">Could not load span.</div>'; });
   }
   views.addEventListener("click", function (e) {
-    if (e.target.closest("#noise-toggle")) { showAll = !showAll; layout(); return; }
-    var tg = e.target.closest("button.toggle");
-    if (tg) { var id = tg.closest(".row").dataset.id; collapsed[id] = !collapsed[id]; layout(); return; }
+    var tg = e.target.closest("button.box");
+    if (tg) { var id = tg.closest(".row").dataset.id; open[id] = tg.getAttribute("aria-expanded") !== "true"; layout(); return; }
     var row = e.target.closest(".row");
     if (!row || e.metaKey || e.ctrlKey || e.shiftKey || e.button) return; // keep open-in-new-tab working
     e.preventDefault(); show(row);
   });
-  $("close").addEventListener("click", function () { setOpen(false); });
-  addEventListener("keydown", function (e) { if (e.key === "Escape") setOpen(false); });
+  // Panel: close, copy, tabs, Pretty|JSON (delegated: the fragment is swapped per span).
+  pane.addEventListener("click", function (e) {
+    var b = e.target.closest("button"); if (!b) return;
+    if (b.dataset.act === "close") return setOpen(false);
+    if (b.dataset.copy != null) {
+      var v = b.dataset.copy; if (v.charAt(0) === "/") v = location.origin + v;
+      try { navigator.clipboard.writeText(v); } catch (x) {}
+      var old = b.title; b.title = "Copied"; setTimeout(function () { b.title = old; }, 1200); return;
+    }
+    if (b.dataset.tab) {
+      pane.querySelectorAll(".tabs button").forEach(function (t) { t.setAttribute("aria-selected", String(t === b)); });
+      pane.querySelectorAll(".tabp").forEach(function (p) { p.hidden = p.dataset.pane !== b.dataset.tab; });
+    }
+    if (b.dataset.view) {
+      pane.querySelectorAll(".seg button").forEach(function (t) { t.setAttribute("aria-pressed", String(t === b)); });
+      pane.querySelectorAll(".view").forEach(function (p) { p.hidden = p.dataset.viewpane !== b.dataset.view; });
+    }
+  });
   var drag = null, raf = 0;
   handle.addEventListener("pointerdown", function (e) { drag = { x: e.clientX, w: width }; handle.setPointerCapture(e.pointerId); frame.classList.add("dragging"); });
   handle.addEventListener("pointermove", function (e) {
@@ -70,20 +138,18 @@
   function end() { if (!drag) return; drag = null; frame.classList.remove("dragging"); try { localStorage.setItem(KEY, String(width)); } catch (e) {} }
   handle.addEventListener("pointerup", end); handle.addEventListener("pointercancel", end);
 
-  // Embed: swap the tree in place so collapse, filter, selection and scroll survive.
-  if (!document.querySelector("[data-poll]")) return;
+  // Live: swap the list in place every 3s so collapse state, filters, selection and scroll survive.
+  if (!tree().hasAttribute("data-poll")) return;
   var busy = false;
   setInterval(function () {
-    if (document.hidden || busy) return;
+    if (!live || document.hidden || busy) return;
     busy = true;
     fetch(location.href, { cache: "no-store" }).then(function (r) { return r.ok ? r.text() : Promise.reject(); }).then(function (h) {
-      var next = new DOMParser().parseFromString(h, "text/html"), nt = next.getElementById("tree"), cur = $("tree");
-      if (!cur) { if (nt) location.reload(); return; }
+      var nt = new DOMParser().parseFromString(h, "text/html").getElementById("tree"), cur = tree();
       if (!nt || nt.innerHTML === cur.innerHTML) return;
-      var host = cur.closest(".center"), atEnd = host.scrollHeight - host.scrollTop - host.clientHeight < 40;
+      var atEnd = host.scrollHeight - host.scrollTop - host.clientHeight < 40;
       cur.innerHTML = nt.innerHTML; layout();
       if (atEnd) host.scrollTop = host.scrollHeight;
-      var m = next.querySelector(".meta"); if (m) document.querySelector(".meta").textContent = m.textContent;
     }).catch(function () {}).then(function () { busy = false; });
   }, 3000);
 })();
