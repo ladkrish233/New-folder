@@ -12,7 +12,8 @@ from openlogfire import _viewer
 
 def _status() -> tuple[bool, dict | None]:
     state = _viewer.read_state()
-    return bool(state and _viewer.healthz_pid(state["ui_port"]) == state["pid"]), state
+    pid = _viewer.healthz_pid(state["ui_port"]) if state else None
+    return pid is not None, ({**state, "pid": pid} if state and pid is not None else state)
 
 
 def main(argv: Sequence[str] | None = None) -> int:
@@ -34,9 +35,8 @@ def main(argv: Sequence[str] | None = None) -> int:
         return serve(["serve"])
     if cmd == "stop":
         result = _viewer.stop_viewer()
-        print({"stopped": "openlogfire viewer stopped (data kept)", "not-running": "openlogfire viewer is not running",
-               "not-ours": "recorded pid is not an openlogfire viewer; nothing stopped"}[result])
-        return 0 if result != "not-ours" else 1
+        print({"stopped": "openlogfire viewer stopped (data kept)", "not-running": "openlogfire viewer is not running"}[result])
+        return 0
     running, state = _status()
     if cmd == "open":
         if not (running and state):

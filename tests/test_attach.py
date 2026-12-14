@@ -192,7 +192,7 @@ def test_three_concurrent_configures_spawn_one_viewer(tmp_path):
         urls = {line for e in errs for line in e.splitlines() if "viewer URL" in line}
         assert len(urls) == 1 and all("viewer URL" in e for e in errs), errs
         pid = json.loads(state.read_text())["pid"]
-        assert _viewer.healthz_pid(int(env["OPENLOGFIRE_UI_PORT"])) == pid
+        assert _viewer.healthz_pid(int(env["OPENLOGFIRE_UI_PORT"])) == pid  # posix: no launcher
         log = (state.parent / "viewer.log").read_text()
         assert "address already in use" not in log.lower()
     finally:

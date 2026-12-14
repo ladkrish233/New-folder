@@ -69,14 +69,15 @@ starts anything.
 - **Where data lives**: Linux/macOS `~/.local/share/openlogfire` (or `~/.openlogfire` if
   that is not writable); Windows `%LOCALAPPDATA%\openlogfire`. It holds `traces.db`,
   `viewer.log` and `state.json`. Windows support is written but has not been run on a
-  real Windows host.
+  real Windows host. The Windows venv `python.exe` launcher starts the real interpreter as a child, so
+  openlogfire records the pid the viewer reports on `/healthz` (not the spawned one); `openlogfire status`/`stop` work the same way.
 
 ### Command line
 
 | Command | What it does |
 |---|---|
 | `openlogfire status` | Is the background viewer running? URL, pid, ingest port, database path. |
-| `openlogfire stop` | Stops the background viewer, only after checking the recorded pid answers `/healthz` as an openlogfire viewer. The database is kept. |
+| `openlogfire stop` | Stops the background viewer, by asking the viewer's `/healthz` for its pid, and only if an openlogfire viewer answers. The database is kept. |
 | `openlogfire open` | Opens the viewer in your browser. |
 | `openlogfire serve` | Runs the viewer in the foreground (same as `traceviewer serve`, with local defaults: `127.0.0.1`, port 4318/8765, database in the data dir). |
 

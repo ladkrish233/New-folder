@@ -106,7 +106,7 @@ class FakePopen:
 def spawn(monkeypatch):
     FakePopen.calls = []
     monkeypatch.setattr(subprocess, "Popen", FakePopen)
-    monkeypatch.setattr(_viewer, "wait_healthy", lambda state, timeout=3.0: True)
+    monkeypatch.setattr(_viewer, "wait_healthy", lambda ui_port, timeout=8.0: 4242)
     return FakePopen
 
 
@@ -143,12 +143,52 @@ def test_reuses_healthy_viewer_of_ours(spawn, monkeypatch):
     assert spawn.calls == []
 
 
-def test_stale_state_with_foreign_pid_is_not_reused(spawn, monkeypatch):
-    _viewer.write_state({"pid": 7, "ingest_port": 4318, "ui_port": 8766, "db_path": "x"})
-    monkeypatch.setattr(_viewer, "healthz_pid", lambda port: 99)  # something else answers there
+def test_launcher_pid_mismatch_uses_real_pid(monkeypatch, home, capsys):
+    """Windows venv launcher: Popen.pid (100) is the launcher, /healthz reports the real interpreter (200)."""
+    class Launcher(FakePopen):
+        def __init__(self, args, **kw):
+            super().__init__(args, **kw)
+            self.pid = 100
+    monkeypatch.setattr(subprocess, "Popen", Launcher)
     monkeypatch.setattr(_viewer, "port_open", lambda host, port: False)
-    _viewer.ensure_viewer("http://localhost:4318/v1/traces")
-    assert len(spawn.calls) == 1
+    monkeypatch.setattr(_viewer, "pick_ui_port", lambda start=8765: 8765)
+    monkeypatch.setattr(_viewer, "healthz_pid", lambda port: 200)
+    assert _viewer.ensure_viewer("http://localhost:4318/v1/traces") == "http://127.0.0.1:8765"
+    assert _viewer.read_state()["pid"] == 200
+    assert capsys.readouterr().err == ""
+
+
+def test_stale_state_with_wrong_pid_is_reused_and_repaired(spawn, monkeypatch):
+    _viewer.write_state({"pid": 7, "ingest_port": 4318, "ui_port": 8766, "db_path": "x"})
+    monkeypatch.setattr(_viewer, "healthz_pid", lambda port: 99)
+    assert _viewer.ensure_viewer("http://localhost:4318/v1/traces") == "http://127.0.0.1:8766"
+    assert spawn.calls == [] and _viewer.read_state()["pid"] == 99
+
+
+def test_adopts_running_viewer_without_state(spawn, home, monkeypatch):
+    monkeypatch.setattr(_viewer, "port_open", lambda host, port: True)
+    monkeypatch.setattr(_viewer, "healthz_pid", lambda port: 55 if port == 8765 else None)
+    assert _viewer.ensure_viewer("http://localhost:4318/v1/traces") == "http://127.0.0.1:8765"
+    assert spawn.calls == []
+    st = _viewer.read_state()
+    assert st == {"pid": 55, "ingest_port": 4318, "ui_port": 8765, "db_path": str(_viewer.data_dir() / "traces.db")}
+
+
+def test_foreign_ingest_server_no_spawn_no_print(spawn, monkeypatch, capsys):
+    monkeypatch.setattr(_viewer, "port_open", lambda host, port: True)
+    monkeypatch.setattr(_viewer, "healthz_pid", lambda port: None)
+    assert _viewer.ensure_viewer("http://localhost:4318/v1/traces") is None
+    assert spawn.calls == [] and capsys.readouterr().err == "" and _viewer.read_state() is None
+
+
+def test_wait_healthy_slow_start(monkeypatch):
+    t = [0.0]
+    monkeypatch.setattr(_viewer.time, "monotonic", lambda: t[0])
+    monkeypatch.setattr(_viewer.time, "sleep", lambda d: t.__setitem__(0, t[0] + d))
+    monkeypatch.setattr(_viewer, "healthz_pid", lambda port: 200 if t[0] >= 1.5 else None)
+    assert _viewer.wait_healthy(8765) == 200
+    monkeypatch.setattr(_viewer, "healthz_pid", lambda port: None)
+    assert _viewer.wait_healthy(8765, timeout=0.5) is None
 
 
 def test_ensure_viewer_never_raises(monkeypatch, capsys):
@@ -160,24 +200,15 @@ def test_ensure_viewer_never_raises(monkeypatch, capsys):
 
 
 def test_unhealthy_after_spawn_returns_none(spawn, monkeypatch):
-    monkeypatch.setattr(_viewer, "wait_healthy", lambda state, timeout=3.0: False)
+    monkeypatch.setattr(_viewer, "wait_healthy", lambda ui_port, timeout=8.0: None)
     monkeypatch.setattr(_viewer, "port_open", lambda host, port: False)
     assert _viewer.ensure_viewer("http://localhost:4318/v1/traces") is None
 
 
 # --- stop ------------------------------------------------------------------------------------------------------
-def test_stop_refuses_unverified_pid(monkeypatch):
-    killed = []
-    monkeypatch.setattr(_viewer.os, "kill", lambda pid, sig: killed.append(pid))
-    _viewer.write_state({"pid": 7, "ingest_port": 1, "ui_port": 2, "db_path": "x"})
-    monkeypatch.setattr(_viewer, "healthz_pid", lambda port: 99)
-    assert _viewer.stop_viewer() == "not-ours"
-    assert killed == [] and _viewer.read_state() is not None
-
-
 def test_stop_kills_verified_pid_and_keeps_db(monkeypatch, home):
     killed = []
-    seq = iter([7, None])
+    seq = iter([200, None])
     monkeypatch.setattr(_viewer.os, "kill", lambda pid, sig: killed.append(pid))
     db = _viewer.data_dir() / "traces.db"
     db.parent.mkdir(parents=True, exist_ok=True)
@@ -185,11 +216,19 @@ def test_stop_kills_verified_pid_and_keeps_db(monkeypatch, home):
     _viewer.write_state({"pid": 7, "ingest_port": 1, "ui_port": 2, "db_path": str(db)})
     monkeypatch.setattr(_viewer, "healthz_pid", lambda port: next(seq, None))
     assert _viewer.stop_viewer() == "stopped"
-    assert killed == [7] and _viewer.read_state() is None and db.exists()
+    assert killed == [200] and _viewer.read_state() is None and db.exists()
 
 
 def test_stop_without_state():
     assert _viewer.stop_viewer() == "not-running"
+
+
+def test_stop_when_nothing_answers_kills_nothing(monkeypatch):
+    killed = []
+    monkeypatch.setattr(_viewer.os, "kill", lambda pid, sig: killed.append(pid))
+    _viewer.write_state({"pid": 7, "ingest_port": 1, "ui_port": 2, "db_path": "x"})
+    monkeypatch.setattr(_viewer, "healthz_pid", lambda port: None)
+    assert _viewer.stop_viewer() == "not-running" and killed == []
 
 
 # --- links + configure ----------------------------------------------------------------------------------------
@@ -309,10 +348,10 @@ def test_cli_status_and_stop(monkeypatch, capsys):
     from openlogfire import cli
     assert cli.main(["status"]) == 1
     _viewer.write_state({"pid": 7, "ingest_port": 4318, "ui_port": 8766, "db_path": "/d/traces.db"})
-    monkeypatch.setattr(_viewer, "healthz_pid", lambda port: 7)
+    monkeypatch.setattr(_viewer, "healthz_pid", lambda port: 99)  # real pid differs from state's
     capsys.readouterr()
     assert cli.main(["status"]) == 0
     out = capsys.readouterr().out
-    assert "http://127.0.0.1:8766" in out and "pid 7" in out and "/d/traces.db" in out
-    monkeypatch.setattr(_viewer, "healthz_pid", lambda port: 99)
-    assert cli.main(["stop"]) == 1
+    assert "http://127.0.0.1:8766" in out and "pid 99" in out and "/d/traces.db" in out
+    monkeypatch.setattr(_viewer, "healthz_pid", lambda port: None)
+    assert cli.main(["stop"]) == 0

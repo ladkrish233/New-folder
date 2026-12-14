@@ -98,13 +98,27 @@ def healthz_pid(ui_port: int) -> int | None:
         return None
 
 
-def wait_healthy(state: dict[str, Any], timeout: float = 3.0) -> bool:
+def wait_healthy(ui_port: int, timeout: float = 8.0) -> int | None:
+    """Real pid reported by our viewer's /healthz once it answers (polled every 0.1 s), else None after `timeout`."""
     deadline = time.monotonic() + timeout
-    while time.monotonic() < deadline:
-        if healthz_pid(state["ui_port"]) == state["pid"]:
-            return True
+    while True:
+        pid = healthz_pid(ui_port)
+        if pid is not None or time.monotonic() >= deadline:
+            return pid
         time.sleep(0.1)
-    return False
+
+
+def _reuse(state: dict[str, Any] | None) -> str | None:
+    """UI url if our viewer answers on the state's ui_port; refreshes a stale pid (Windows launcher != real pid)."""
+    if not state:
+        return None
+    pid = healthz_pid(state["ui_port"])
+    if pid is None:
+        return None
+    if pid != state.get("pid"):
+        state = {**state, "pid": pid}
+        write_state(state)
+    return ui_url(state)
 
 
 def detach_kwargs() -> dict[str, Any]:
@@ -162,9 +176,8 @@ def ensure_viewer(endpoint: str) -> str | None:
     try:
         if not is_local(endpoint) or urlparse(endpoint).port is None:
             return None
-        state = read_state()
-        if state and healthz_pid(state["ui_port"]) == state["pid"]:
-            return ui_url(state)
+        if url := _reuse(read_state()):
+            return url
         with spawn_lock():  # another process may have spawned while we waited: re-decide inside
             return _spawn_or_reuse(endpoint)
     except Exception:
@@ -173,35 +186,41 @@ def ensure_viewer(endpoint: str) -> str | None:
 
 def _spawn_or_reuse(endpoint: str) -> str | None:
     try:
-        state = read_state()
-        if state and healthz_pid(state["ui_port"]) == state["pid"]:
-            return ui_url(state)
+        if url := _reuse(read_state()):
+            return url
         host, port = urlparse(endpoint).hostname or "127.0.0.1", urlparse(endpoint).port
         host = "::1" if host == "::1" else "127.0.0.1"
-        if port_open(host, port):  # a viewer (Docker, other) or something else already ingests here
-            return None
-        ui_port = pick_ui_port()
         db = _dir() / "traces.db"
+        if port_open(host, port):  # a viewer (ours, Docker, other) or something else already ingests here
+            pid = healthz_pid(DEFAULT_UI_PORT)  # shortcut: adopts only on the default UI port
+            if pid is None:
+                return None
+            state = {"pid": pid, "ingest_port": port, "ui_port": DEFAULT_UI_PORT, "db_path": str(db)}
+            write_state(state)
+            return ui_url(state)
+        ui_port = pick_ui_port()
         env = {**os.environ, "OTLP_LISTEN_ADDR": f"{host}:{port}", "UI_LISTEN_ADDR": f"127.0.0.1:{ui_port}",
                "DB_PATH": str(db)}
         with open(_dir() / "viewer.log", "ab") as log:
             proc = subprocess.Popen([sys.executable, "-m", "traceviewer", "serve"], env=env, stdin=subprocess.DEVNULL,
                                     stdout=log, stderr=subprocess.STDOUT, close_fds=True, **detach_kwargs())
-        state = {"pid": proc.pid, "ingest_port": port, "ui_port": ui_port, "db_path": str(db)}
+        pid = wait_healthy(ui_port)  # the real pid: on Windows proc.pid is the venv launcher
+        if pid is None:
+            return None
+        state = {"pid": pid, "ingest_port": port, "ui_port": ui_port, "db_path": str(db)}
         write_state(state)
-        return ui_url(state) if wait_healthy(state) else None
+        return ui_url(state)
     except Exception:
         return None
 
 
 def stop_viewer() -> str:
-    """'stopped' | 'not-running' | 'not-ours'. Kills only a pid whose /healthz reports that same pid. DB stays."""
+    """'stopped' | 'not-running'. Kills only the pid that our viewer's own /healthz reports. DB stays."""
     state = read_state()
-    if not state:
+    pid = healthz_pid(state["ui_port"]) if state else None
+    if pid is None:
         return "not-running"
-    if healthz_pid(state["ui_port"]) != state["pid"]:
-        return "not-ours"
-    os.kill(state["pid"], signal.SIGTERM)
+    os.kill(pid, signal.SIGTERM)  # on Windows os.kill terminates the process
     deadline = time.monotonic() + 5
     while time.monotonic() < deadline and healthz_pid(state["ui_port"]) is not None:
         time.sleep(0.1)
