@@ -26,6 +26,7 @@ results, tokens and cost.
 pip install openlogfire                   # client + viewer in one package
 pip install "openlogfire[langchain]"      # + OpenInference for LangChain / LangGraph
 pip install "openlogfire[openai]"         # + OpenInference for the OpenAI SDK
+pip install "openlogfire[fastapi,httpx]"  # + any web framework / client / DB integration (see below)
 ```
 
 If `pip` is not found (common on Windows or in a venv without pip), run it through
@@ -90,9 +91,15 @@ starts anything.
 | `ui_url` | `OPENLOGFIRE_UI_URL` | the auto-started viewer |
 | `quiet` | `OPENLOGFIRE_QUIET=1` (no printing at all) | off |
 | `trace_links` | `OPENLOGFIRE_TRACE_LINKS=1` | off |
-| `service_name` | `OTEL_SERVICE_NAME` | the script name |
+| `service_name` | `OPENLOGFIRE_SERVICE_NAME`, then `OTEL_SERVICE_NAME` | the script name |
+| `token` | `OPENLOGFIRE_TOKEN` | none. Sent as `Authorization: Bearer <token>` on every OTLP export, never logged |
+| `project` | `OPENLOGFIRE_PROJECT` | none. Sent as `X-OpenLogfire-Project: <name>` (local mode of a multi-user viewer) |
 | `send_content` | | `True` |
 | | `OPENLOGFIRE_UI_PORT`, `OPENLOGFIRE_INGEST_PORT` | 8765, 4318 |
+
+Service name order: the `service_name` argument, `OPENLOGFIRE_SERVICE_NAME`, `OTEL_SERVICE_NAME`, then the
+script name. A configured token does not change the local-viewer rule: the viewer is auto-started only for a
+loopback endpoint, never for a remote one.
 
 With `trace_links` on, a root span ending also prints
 `openlogfire trace URL: http://127.0.0.1:8765/traces/<trace id>`, once per trace; that page
@@ -105,14 +112,80 @@ auto-started viewer, or `ui_url`).
 |---|---|
 | `configure(endpoint=None, service_name=None, send_content=True, local_viewer=True, ui_url=None, quiet=False, trace_links=False, tracer_provider=None)` | Sets up the OTLP exporter and the local viewer. Idempotent. |
 | `instrument_pydantic_ai()` | Turns on pydantic-ai instrumentation for all agents. |
-| `instrument_langchain()` | LangChain / LangGraph via OpenInference. |
-| `instrument_openai()` | OpenAI SDK via OpenInference. |
+| `instrument_<name>(...)`, `instrument("<name>", ...)` | Any integration in [Frameworks and servers](#frameworks-and-servers). |
+| `instrument_all()` | Instruments every instrumentor installed in the environment (see below). |
+| `available()` | Lists the instrumentors installed in the environment. |
 | `with session("id"):` | Spans started inside carry `gen_ai.conversation.id` and `session.id`, so a chat groups into one session. |
 
 - **Never breaks your app**: if the viewer is down, export times out after 3 s, one
   warning is logged, and your agent carries on.
 - **`send_content=False`** drops prompts, completions and tool data.
 - A missing optional package raises a clear `ImportError` that names what to install.
+
+## Frameworks and servers
+
+openlogfire is framework agnostic: each `instrument_<name>()` lazily imports the matching
+OpenTelemetry-contrib (`opentelemetry-instrumentation-*`) or OpenInference instrumentor, hands it
+openlogfire's tracer provider, and calls `configure()` first if you have not. Calls are idempotent. The
+instrumentors are optional extras, not base dependencies: without one you get
+`ImportError: ... pip install "openlogfire[fastapi]"`.
+
+```python
+import openlogfire
+openlogfire.configure()
+openlogfire.instrument_fastapi(app)     # app object (FastAPI/Flask/Starlette); no arg = every app created after
+openlogfire.instrument_flask(app)
+openlogfire.instrument_httpx()
+```
+
+Servers it cannot patch globally after the fact (an app object that already exists) need the explicit
+call with the app: `instrument_fastapi(app)`, `instrument_flask(app)`, `instrument_starlette(app)`. For any
+other ASGI/WSGI server or framework (Litestar, Quart, Bottle, Falcon, Pyramid, ...) wrap the app:
+`app = openlogfire.instrument_asgi(app)` / `app = openlogfire.instrument_wsgi(app)`. Django: call
+`openlogfire.instrument_django()` before `django.setup()` (e.g. at the top of `manage.py` / `wsgi.py`).
+SQLAlchemy: pass the engine on the first call, `instrument_sqlalchemy(engine=engine)`.
+
+Run for real = exercised against a live viewer in a throwaway venv (Linux, Python 3.12, Dec 2026) with the
+span read back through `GET /api/traces/<id>`; mocked only = unit-tested with a fake instrumentor, so
+the wiring is checked but not the library. Windows is untested.
+
+| Call | Extra | Tested |
+|---|---|---|
+| `instrument_fastapi(app)` | `fastapi` | run for real |
+| `instrument_starlette(app)` | `starlette` | run for real |
+| `instrument_flask(app)` | `flask` | run for real |
+| `instrument_django()` | `django` | run for real |
+| `instrument_asgi(app)`, `instrument_wsgi(app)` | `asgi`, `wsgi` | run for real |
+| `instrument_httpx()` | `httpx` | run for real |
+| `instrument_requests()` | `requests` | run for real |
+| `instrument_urllib3()` | `urllib3` | run for real |
+| `instrument_aiohttp_client()` | `aiohttp` | run for real |
+| `instrument_sqlalchemy(engine=...)` | `sqlalchemy` | run for real (sqlite) |
+| `instrument_openai()` | `openai` | run for real (mock transport) |
+| `instrument_anthropic()` | `anthropic` | run for real (mock transport) |
+| `instrument_asyncpg()`, `instrument_psycopg()`, `instrument_psycopg2()` | `asyncpg`, `psycopg`, `psycopg2` | mocked only |
+| `instrument_redis()`, `instrument_pymongo()`, `instrument_celery()` | `redis`, `pymongo`, `celery` | mocked only |
+| `instrument_botocore()` (alias `"boto3"`) | `boto3` | mocked only |
+| `instrument_langchain()` | `langchain` | run for real (see Framework support) |
+| `instrument_google_genai()`, `instrument_litellm()`, `instrument_llama_index()`, `instrument_openai_agents()`, `instrument_crewai()`, `instrument_dspy()`, `instrument_groq()`, `instrument_mistralai()`, `instrument_vertexai()`, `instrument_bedrock()`, `instrument_haystack()`, `instrument_instructor()`, `instrument_smolagents()` | `google-genai`, `litellm`, `llamaindex`, `openai-agents`, `crewai`, `dspy`, `groq`, `mistralai`, `vertexai`, `bedrock`, `haystack`, `instructor`, `smolagents` | mocked only (packages exist on PyPI and install; not run) |
+| `instrument_pydantic_ai()` | `pip install pydantic-ai` | run for real (`TestModel`) |
+
+`pip install "openlogfire[all]"` installs every extra.
+
+**Everything installed, one call.** `openlogfire.instrument_all()` instruments every instrumentor found under the
+standard entry-point groups `opentelemetry_instrumentor` and `openinference_instrumentor`, so it also picks up
+third-party instrumentors. One that fails or whose library is not installed is skipped with a one-line note on
+stderr. It returns the names it instrumented, and `openlogfire.available()` lists what is installed. It patches
+frameworks globally, so call it before you create your app (or call `instrument_fastapi(app)` for an existing one).
+`openlogfire.instrument("httpx")` does the same by name (`"boto3"`, `"aiohttp"`, `"llamaindex"` are accepted aliases).
+
+**Not included:** Logfire's `instrument_system_metrics` (metrics, not traces) and instrumentors that have no
+maintained PyPI package.
+
+**Service name `unknown_service:python`.** When openlogfire attaches to a provider you created without a
+`Resource`, the viewer shows `unknown_service:...`. Name it with `OTEL_SERVICE_NAME=my-app` (or
+`OPENLOGFIRE_SERVICE_NAME`), or give your own provider a `Resource`. openlogfire does not change a provider it
+did not create.
 
 Without the client you can point any OpenTelemetry exporter at the viewer:
 

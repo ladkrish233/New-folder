@@ -30,8 +30,8 @@ def resolve_endpoint(endpoint: str | None = None) -> str:
 
 
 def resolve_service_name(service_name: str | None = None) -> str:
-    if service_name or os.environ.get("OTEL_SERVICE_NAME"):
-        return service_name or os.environ["OTEL_SERVICE_NAME"]
+    if name := service_name or os.environ.get("OPENLOGFIRE_SERVICE_NAME") or os.environ.get("OTEL_SERVICE_NAME"):
+        return name
     script = Path(sys.argv[0]).stem if sys.argv and sys.argv[0] not in ("", "-c", "-m") else ""
     return script or "python"
 
@@ -64,10 +64,10 @@ def _flag(name: str) -> bool:
     return os.environ.get(name, "").strip().lower() in ("1", "true", "yes", "on")
 
 
-def _exporter(endpoint: str) -> Any:
+def _exporter(endpoint: str, headers: dict[str, str] | None = None) -> Any:
     from opentelemetry.exporter.otlp.proto.http.trace_exporter import OTLPSpanExporter
 
-    return OTLPSpanExporter(endpoint=endpoint, timeout=_EXPORT_TIMEOUT_S)
+    return OTLPSpanExporter(endpoint=endpoint, headers=headers or None, timeout=_EXPORT_TIMEOUT_S)
 
 
 def _say(line: str, stream: Any = None) -> None:
@@ -98,12 +98,14 @@ def _link_processor(ui_url: str, stream: Any = None) -> Any:
 
 def configure(endpoint: str | None = None, service_name: str | None = None, send_content: bool = True,
               local_viewer: bool = True, ui_url: str | None = None, quiet: bool = False,
-              trace_links: bool = False, tracer_provider: Any = None) -> None:
+              trace_links: bool = False, tracer_provider: Any = None, token: str | None = None,
+              project: str | None = None) -> None:
     """Send OTel traces to an openlogfire viewer. Idempotent (later calls are ignored); never raises.
 
     For a loopback endpoint it starts (or reuses) a local background viewer and prints its URL on stderr.
     Provider: `tracer_provider` if given, else an existing SDK global provider (we attach, never replace it),
-    else our own (set as global). A non-SDK global is left alone and our own provider is used explicitly.
+    else our own (set as global). `token` (else OPENLOGFIRE_TOKEN) is sent as `Authorization: Bearer` and `project`
+    (else OPENLOGFIRE_PROJECT) as `X-OpenLogfire-Project`; the token is never logged. A non-SDK global is left alone and our own provider is used explicitly.
     """
     global _provider, _send_content
     if _provider is not None:
@@ -121,6 +123,10 @@ def configure(endpoint: str | None = None, service_name: str | None = None, send
 
         quiet = quiet or _flag("OPENLOGFIRE_QUIET")
         target = resolve_endpoint(endpoint)
+        token = token or os.environ.get("OPENLOGFIRE_TOKEN") or None
+        project = project or os.environ.get("OPENLOGFIRE_PROJECT") or None
+        headers = {**({"Authorization": f"Bearer {token}"} if token else {}),
+                   **({"X-OpenLogfire-Project": project} if project else {})}
         ui = ui_url or os.environ.get("OPENLOGFIRE_UI_URL")
         if not ui and local_viewer and os.environ.get("OPENLOGFIRE_LOCAL_VIEWER") != "0":
             try:
@@ -147,14 +153,15 @@ def configure(endpoint: str | None = None, service_name: str | None = None, send
         provider.add_span_processor(_session_processor())
         if ui and not quiet and (trace_links or _flag("OPENLOGFIRE_TRACE_LINKS")):
             provider.add_span_processor(_link_processor(ui))
-        provider.add_span_processor(BatchSpanProcessor(_exporter(target), export_timeout_millis=_EXPORT_TIMEOUT_S * 1000))
+        provider.add_span_processor(BatchSpanProcessor(_exporter(target, headers) if headers else _exporter(target), export_timeout_millis=_EXPORT_TIMEOUT_S * 1000))
         if set_global:
             trace.set_tracer_provider(provider)
         _provider, _send_content = provider, send_content
         if ui and not quiet:
             _say(f"openlogfire viewer URL: {ui}")
-    except Exception:  # telemetry must never take the app down
-        log.warning("openlogfire.configure() failed; tracing disabled", exc_info=True)
+    except Exception as e:  # telemetry must never take the app down
+        msg = f"{type(e).__name__}: {e}"
+        log.warning("openlogfire.configure() failed; tracing disabled (%s)", msg.replace(token, "<redacted>") if token else msg)
 
 
 def _ensure_provider() -> Any:
@@ -174,29 +181,6 @@ def instrument_pydantic_ai() -> None:
     except ImportError as e:
         raise ImportError("openlogfire.instrument_pydantic_ai() needs pydantic-ai: pip install pydantic-ai") from e
     Agent.instrument_all(InstrumentationSettings(tracer_provider=_ensure_provider(), include_content=_send_content))
-
-
-def _openinference(module: str, cls: str, extra: str) -> None:
-    try:
-        from importlib import import_module
-
-        from openinference.instrumentation import TraceConfig
-        instrumentor = getattr(import_module(module), cls)()
-    except ImportError as e:
-        raise ImportError(f"openlogfire.instrument_{extra}() needs OpenInference: pip install \"openlogfire[{extra}]\"") from e
-    hide = not _send_content
-    instrumentor.instrument(tracer_provider=_ensure_provider(),
-                            config=TraceConfig(hide_inputs=hide, hide_outputs=hide))
-
-
-def instrument_langchain() -> None:
-    """LangChain/LangGraph via OpenInference (best rendering in the viewer, see README)."""
-    _openinference("openinference.instrumentation.langchain", "LangChainInstrumentor", "langchain")
-
-
-def instrument_openai() -> None:
-    """OpenAI SDK via OpenInference."""
-    _openinference("openinference.instrumentation.openai", "OpenAIInstrumentor", "openai")
 
 
 @contextlib.contextmanager

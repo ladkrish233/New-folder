@@ -5,12 +5,10 @@
     openlogfire.instrument_pydantic_ai()
 """
 
-from openlogfire._core import (
-    configure,
-    instrument_langchain,
-    instrument_openai,
-    instrument_pydantic_ai,
-    session,
-)
+from openlogfire import _instrument
+from openlogfire._core import configure, instrument_pydantic_ai, session
+from openlogfire._instrument import available, instrument, instrument_all
 
-__all__ = ["configure", "instrument_pydantic_ai", "instrument_langchain", "instrument_openai", "session"]
+_NAMES = [n for n in vars(_instrument) if n.startswith("instrument_") and n != "instrument_all"]
+globals().update({n: getattr(_instrument, n) for n in _NAMES})
+__all__ = ["configure", "instrument_pydantic_ai", "session", "instrument", "instrument_all", "available", *_NAMES]

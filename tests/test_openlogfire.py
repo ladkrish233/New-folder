@@ -139,6 +139,7 @@ def test_instrument_pydantic_ai_uses_configured_provider_and_content(mem, send_c
 
 def test_instrument_langchain_wires_openinference(mem):
     pytest.importorskip("openinference.instrumentation.langchain")
+    pytest.importorskip("langchain_core")
     from openinference.instrumentation.langchain import LangChainInstrumentor
     from langchain_core.runnables import RunnableLambda
 
