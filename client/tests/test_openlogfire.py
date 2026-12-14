@@ -1,6 +1,7 @@
-"""openlog client: endpoint/service resolution, configure() safety, instrument_* wiring, session()."""
+"""openlogfire client: endpoint/service resolution, configure() safety, instrument_* wiring, session()."""
 
 import http.server
+import re
 import threading
 import time
 
@@ -11,13 +12,13 @@ from opentelemetry.sdk.trace import TracerProvider
 from opentelemetry.sdk.trace.export import SimpleSpanProcessor
 from opentelemetry.sdk.trace.export.in_memory_span_exporter import InMemorySpanExporter
 
-import openlog
-from openlog import _core
+import openlogfire
+from openlogfire import _core
 
 
 @pytest.fixture(autouse=True)
 def clean(monkeypatch):
-    for k in ("OPENLOG_ENDPOINT", "OTEL_EXPORTER_OTLP_ENDPOINT", "OTEL_SERVICE_NAME"):
+    for k in ("OPENLOGFIRE_ENDPOINT", "OTEL_EXPORTER_OTLP_ENDPOINT", "OTEL_SERVICE_NAME"):
         monkeypatch.delenv(k, raising=False)
     monkeypatch.setattr(_core, "_provider", None)
     monkeypatch.setattr(_core, "_send_content", True)
@@ -38,7 +39,7 @@ def test_endpoint_precedence(monkeypatch):
     assert _core.resolve_endpoint() == "http://localhost:4318/v1/traces"
     monkeypatch.setenv("OTEL_EXPORTER_OTLP_ENDPOINT", "http://otel:1/")
     assert _core.resolve_endpoint() == "http://otel:1/v1/traces"
-    monkeypatch.setenv("OPENLOG_ENDPOINT", "http://ol:2")
+    monkeypatch.setenv("OPENLOGFIRE_ENDPOINT", "http://ol:2")
     assert _core.resolve_endpoint() == "http://ol:2/v1/traces"
     assert _core.resolve_endpoint("http://arg:3/v1/traces") == "http://arg:3/v1/traces"
 
@@ -71,9 +72,9 @@ def test_configure_exports_to_v1_traces_and_is_idempotent(monkeypatch):
     srv = http.server.HTTPServer(("127.0.0.1", 0), _Sink)
     threading.Thread(target=srv.serve_forever, daemon=True).start()
     monkeypatch.setattr("opentelemetry.trace.set_tracer_provider", lambda p: None)  # keep global untouched
-    openlog.configure(endpoint=f"http://127.0.0.1:{srv.server_port}", service_name="t")
+    openlogfire.configure(endpoint=f"http://127.0.0.1:{srv.server_port}", service_name="t")
     first = _core._provider
-    openlog.configure(endpoint="http://elsewhere:1")
+    openlogfire.configure(endpoint="http://elsewhere:1")
     assert _core._provider is first
     first.get_tracer("t").start_span("s").end()
     first.force_flush()
@@ -84,7 +85,7 @@ def test_configure_exports_to_v1_traces_and_is_idempotent(monkeypatch):
 
 def test_unreachable_endpoint_never_raises_or_hangs(monkeypatch):
     monkeypatch.setattr("opentelemetry.trace.set_tracer_provider", lambda p: None)
-    openlog.configure(endpoint="http://127.0.0.1:1")  # nothing listens
+    openlogfire.configure(endpoint="http://127.0.0.1:1")  # nothing listens
     t0 = time.monotonic()
     _core._provider.get_tracer("t").start_span("s").end()
     _core._provider.force_flush()
@@ -93,7 +94,7 @@ def test_unreachable_endpoint_never_raises_or_hangs(monkeypatch):
 
 def test_session_sets_ids_on_spans_inside_only(mem):
     tr = _core._provider.get_tracer("t")
-    with openlog.session("abc"):
+    with openlogfire.session("abc"):
         with tr.start_as_current_span("in"):
             pass
     with tr.start_as_current_span("out"):
@@ -124,7 +125,7 @@ def test_instrument_pydantic_ai_uses_configured_provider_and_content(mem, send_c
     _core._send_content = send_content
     before = Agent._instrument_default
     try:
-        openlog.instrument_pydantic_ai()
+        openlogfire.instrument_pydantic_ai()
         _run_pydantic_agent()
     finally:
         Agent.instrument_all(before)
@@ -139,7 +140,7 @@ def test_instrument_langchain_wires_openinference(mem):
     from openinference.instrumentation.langchain import LangChainInstrumentor
     from langchain_core.runnables import RunnableLambda
 
-    openlog.instrument_langchain()
+    openlogfire.instrument_langchain()
     try:
         RunnableLambda(lambda x: x).invoke("hi")
     finally:
@@ -151,8 +152,8 @@ def test_missing_extra_gives_clear_import_error(monkeypatch):
     import sys
     for mod in ("pydantic_ai", "openinference.instrumentation.langchain", "openinference.instrumentation.openai"):
         monkeypatch.setitem(sys.modules, mod, None)  # makes import raise ImportError
-    for fn, hint in ((openlog.instrument_pydantic_ai, "openlog[pydantic-ai]"),
-                     (openlog.instrument_langchain, "openlog[langchain]"),
-                     (openlog.instrument_openai, "openlog[openai]")):
-        with pytest.raises(ImportError, match=hint.replace("[", r"\[").replace("]", r"\]")):
+    for fn, hint in ((openlogfire.instrument_pydantic_ai, "pip install pydantic-ai"),
+                     (openlogfire.instrument_langchain, 'pip install "openlogfire[langchain]"'),
+                     (openlogfire.instrument_openai, 'pip install "openlogfire[openai]"')):
+        with pytest.raises(ImportError, match=re.escape(hint)):
             fn()

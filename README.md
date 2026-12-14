@@ -1,4 +1,6 @@
-# traceviewer
+# openlogfire
+
+Not affiliated with Pydantic or Logfire.
 
 Lightweight, self-hosted, Logfire-style **traces-only** viewer. It receives
 **OTLP/HTTP** traces from any OpenTelemetry-instrumented agent framework,
@@ -15,28 +17,29 @@ Start the viewer (below), then add three lines to your app, the way you would wi
 command, run your app as usual:
 
 ```python
-import openlog
-openlog.configure()                 # like logfire.configure()
-openlog.instrument_pydantic_ai()    # like logfire.instrument_pydantic_ai()
-openlog.instrument_langchain()      # LangChain / LangGraph (use whichever you need)
+import openlogfire
+openlogfire.configure()                 # like logfire.configure()
+openlogfire.instrument_pydantic_ai()    # like logfire.instrument_pydantic_ai()
 ```
-
-Install the client from the repo (not on PyPI; extras pull only what you use):
 
 ```sh
-pip install "openlog[pydantic-ai] @ git+https://github.com/ladkrish233/OpenLog"
-pip install "openlog[langchain] @ git+https://github.com/ladkrish233/OpenLog"
-pip install "openlog[client] @ git+https://github.com/ladkrish233/OpenLog"   # configure() only (plain OTel)
+pip install openlogfire                  # only the OpenTelemetry SDK + OTLP/HTTP exporter
+pip install "openlogfire[langchain]"     # + OpenInference for LangChain / LangGraph (instrument_langchain())
+pip install "openlogfire[openai]"        # + OpenInference for the OpenAI SDK (instrument_openai())
 ```
 
+pydantic-ai is not a dependency: `instrument_pydantic_ai()` uses the one you already have installed and
+raises a clear ImportError if it is missing. Until the first PyPI release, install from a checkout:
+`pip install ./client`.
+
 `configure(endpoint=None, service_name=None, send_content=True)`: endpoint is the argument, else
-`OPENLOG_ENDPOINT`, else `OTEL_EXPORTER_OTLP_ENDPOINT`, else `http://localhost:4318` (`/v1/traces` is
+`OPENLOGFIRE_ENDPOINT`, else `OTEL_EXPORTER_OTLP_ENDPOINT`, else `http://localhost:4318` (`/v1/traces` is
 appended). Service name is the argument, else `OTEL_SERVICE_NAME`, else the script name. It is idempotent and
 never raises or blocks your app if the viewer is down (export times out after 3 s, one warning is logged).
-`send_content=False` drops prompts/completions. Also: `openlog.instrument_openai()` and
-`with openlog.session("id"):` (spans started inside carry `gen_ai.conversation.id` and `session.id`).
+`send_content=False` drops prompts/completions. Also: `openlogfire.instrument_openai()` and
+`with openlogfire.session("id"):` (spans started inside carry `gen_ai.conversation.id` and `session.id`).
 
-**Logfire vs OpenLog:** same three-line shape, but OpenLog has no account, token or project: it is plain
+**Logfire vs openlogfire:** same three-line shape, but openlogfire has no account, token or project: it is plain
 OTLP/HTTP to a self-hosted viewer on your machine.
 
 ### Run the viewer
@@ -48,7 +51,7 @@ docker run --rm \
   -p 127.0.0.1:8080:8080 \
   -p 127.0.0.1:4318:4318 \
   -v traceviewer-data:/data \
-  ghcr.io/ladkrish233/openlog:latest
+  ghcr.io/ladkrish233/openlogfire:latest
 ```
 
 Or with Docker Compose (bundled `docker-compose.yml`, `build: .` so you can run

@@ -20,3 +20,4 @@ tests
 docs
 *.md
 !README.md
+client
