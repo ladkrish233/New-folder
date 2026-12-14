@@ -147,5 +147,4 @@ details.card>summary.ch::before{content:"\25B8";margin-right:6px;color:var(--mut
 .tcard>summary{display:flex;align-items:center;gap:8px;padding:6px 10px;cursor:pointer;list-style:none;min-width:0}.tcard>summary::-webkit-details-marker{display:none}
 .tcard>summary b{font:600 12px var(--mono);flex:none}.tcard>summary svg{width:14px;height:14px;flex:none;color:var(--muted)}
 .argp{font:11px var(--mono);color:var(--faint);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0}
-.tb{padding:2px 12px 10px;border-top:1px solid var(--line);overflow:auto;max-height:420px}.tb pre{max-height:240px;overflow:auto}
-.jl>details.jt{display:inline-block;vertical-align:top}
+.tb{padding:2px 12px 10px;border-top:1px solid var(--line)}.tb pre{max-height:240px;overflow:auto}
