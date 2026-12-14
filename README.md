@@ -17,9 +17,9 @@ results, tokens and cost.
 - **Light**: one container (~45 MiB RAM idle in our dev stack), one SQLite file.
 - **Traces only**: text, timings and attributes. **Audio is never recorded.**
 
-> **Status:** v0.1, not published yet. The `openlogfire` package is not on PyPI
-> and the `ghcr.io/ladkrish233/openlogfire` image is not published (the workflow
-> runs on version tags and no tag exists). Install from a checkout, see below.
+> **Status:** v0.1. The client is on PyPI: `pip install openlogfire`. The viewer
+> Docker image `ghcr.io/ladkrish233/openlogfire` is not published yet (the workflow
+> runs on version tags and no tag exists), so build the viewer from a checkout, see below.
 
 ## Quickstart
 
@@ -50,10 +50,14 @@ the host side of the mapping (for example `-p 127.0.0.1:8090:8080`).
 ### 2. Install the client
 
 ```sh
-pip install ./client                      # from a checkout; later: pip install openlogfire
-pip install "./client[langchain]"         # + OpenInference for LangChain / LangGraph
-pip install "./client[openai]"            # + OpenInference for the OpenAI SDK
+pip install openlogfire                   # the client
+pip install "openlogfire[langchain]"      # + OpenInference for LangChain / LangGraph
+pip install "openlogfire[openai]"         # + OpenInference for the OpenAI SDK
 ```
+
+If `pip` is not found (common on Windows or in a venv without pip), run it
+through Python: `python -m pip install openlogfire`. With uv:
+`uv pip install openlogfire` or `uv add openlogfire`. Python 3.10 or newer.
 
 The base install pulls only the OpenTelemetry SDK and the OTLP/HTTP exporter.
 It does not pull the viewer's dependencies (FastAPI, uvicorn, Jinja2), and it
@@ -197,7 +201,8 @@ Run the viewer without Docker: `traceviewer serve` (or `traceviewer cleanup`).
 
 - **Image**: built and pushed to GHCR on version tags
   (`.github/workflows/publish.yml`), starting with `linux/amd64`.
-- **Client**: not on PyPI yet. Publishing needs the maintainer's PyPI account.
+- **Client**: published to PyPI as `openlogfire` (0.1.0). A fix needs a new version,
+  because PyPI does not allow re-uploading a version.
 
 ## License
 
