@@ -131,3 +131,7 @@ def test_names_use_openlogfire():
     assert "ghcr.io/ladkrish233/openlogfire" in _read("docker-compose.yml")
     assert "pip install openlogfire" in _read("README.md")
     assert "Not affiliated with Pydantic or Logfire." in _read("README.md")
+
+
+def test_requires_python_310_while_image_stays_312():
+    assert 'requires-python = ">=3.10"' in _read("pyproject.toml")

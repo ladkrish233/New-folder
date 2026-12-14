@@ -98,10 +98,12 @@ def _link_processor(ui_url: str, stream: Any = None) -> Any:
 
 def configure(endpoint: str | None = None, service_name: str | None = None, send_content: bool = True,
               local_viewer: bool = True, ui_url: str | None = None, quiet: bool = False,
-              trace_links: bool = False) -> None:
+              trace_links: bool = False, tracer_provider: Any = None) -> None:
     """Send OTel traces to an openlogfire viewer. Idempotent (later calls are ignored); never raises.
 
     For a loopback endpoint it starts (or reuses) a local background viewer and prints its URL on stderr.
+    Provider: `tracer_provider` if given, else an existing SDK global provider (we attach, never replace it),
+    else our own (set as global). A non-SDK global is left alone and our own provider is used explicitly.
     """
     global _provider, _send_content
     if _provider is not None:
@@ -131,12 +133,23 @@ def configure(endpoint: str | None = None, service_name: str | None = None, send
                      "spans will not be stored. Try `openlogfire serve`")
         ui = ui.rstrip("/") if ui else None
         logging.getLogger("opentelemetry.exporter.otlp.proto.http.trace_exporter").addFilter(_LogOnce())
-        provider = TracerProvider(resource=Resource.create({"service.name": resolve_service_name(service_name)}))
+        gp = trace.get_tracer_provider()
+        if hasattr(tracer_provider, "add_span_processor"):
+            provider, set_global = tracer_provider, False
+        elif hasattr(gp, "add_span_processor"):
+            provider, set_global = gp, False  # keep their Resource and exporters
+        else:
+            provider = TracerProvider(resource=Resource.create({"service.name": resolve_service_name(service_name)}))
+            set_global = type(gp).__name__ in ("ProxyTracerProvider", "NoOpTracerProvider")
+            if not set_global and not quiet:
+                _say("openlogfire: a non-SDK global TracerProvider is set; using a separate one for "
+                     "openlogfire (spans from the global tracer will not reach the viewer)")
         provider.add_span_processor(_session_processor())
         if ui and not quiet and (trace_links or _flag("OPENLOGFIRE_TRACE_LINKS")):
             provider.add_span_processor(_link_processor(ui))
         provider.add_span_processor(BatchSpanProcessor(_exporter(target), export_timeout_millis=_EXPORT_TIMEOUT_S * 1000))
-        trace.set_tracer_provider(provider)
+        if set_global:
+            trace.set_tracer_provider(provider)
         _provider, _send_content = provider, send_content
         if ui and not quiet:
             _say(f"openlogfire viewer URL: {ui}")

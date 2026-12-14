@@ -11,6 +11,7 @@ import subprocess
 import sys
 import time
 import urllib.request
+from collections.abc import Iterator
 from pathlib import Path
 from typing import Any
 from urllib.parse import urlparse
@@ -118,6 +119,41 @@ def ui_url(state: dict[str, Any]) -> str:
     return f"http://127.0.0.1:{state['ui_port']}"
 
 
+@contextlib.contextmanager
+def spawn_lock(timeout: float = 12.0, stale: float = 10.0) -> Iterator[None]:
+    """Cross-process lock (exclusive-create file) so concurrent configure() calls spawn one viewer.
+
+    Never blocks past `timeout` (then proceeds unlocked); a lock older than `stale` seconds is broken.
+    shortcut: age-only staleness, a crashed holder delays others by up to `stale`.
+    """
+    path = _dir() / "spawn.lock"
+    deadline, held = time.monotonic() + timeout, False
+    while not held:
+        try:
+            fd = os.open(path, os.O_CREAT | os.O_EXCL | os.O_WRONLY)
+            with os.fdopen(fd, "w") as f:
+                f.write(str(os.getpid()))
+            held = True
+        except FileExistsError:
+            try:
+                if time.time() - path.stat().st_mtime > stale:
+                    path.unlink()
+                    continue
+            except OSError:
+                continue  # vanished or unreadable: retry
+            if time.monotonic() >= deadline:
+                break
+            time.sleep(0.05)
+        except OSError:
+            break
+    try:
+        yield
+    finally:
+        if held:
+            with contextlib.suppress(OSError):
+                path.unlink()
+
+
 def ensure_viewer(endpoint: str) -> str | None:
     """UI url of a healthy local viewer, spawning a detached one if needed. None when not applicable or failed.
 
@@ -126,6 +162,17 @@ def ensure_viewer(endpoint: str) -> str | None:
     try:
         if not is_local(endpoint) or urlparse(endpoint).port is None:
             return None
+        state = read_state()
+        if state and healthz_pid(state["ui_port"]) == state["pid"]:
+            return ui_url(state)
+        with spawn_lock():  # another process may have spawned while we waited: re-decide inside
+            return _spawn_or_reuse(endpoint)
+    except Exception:
+        return None
+
+
+def _spawn_or_reuse(endpoint: str) -> str | None:
+    try:
         state = read_state()
         if state and healthz_pid(state["ui_port"]) == state["pid"]:
             return ui_url(state)

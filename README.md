@@ -102,7 +102,7 @@ auto-started viewer, or `ui_url`).
 
 | Call | What it does |
 |---|---|
-| `configure(endpoint=None, service_name=None, send_content=True, local_viewer=True, ui_url=None, quiet=False, trace_links=False)` | Sets up the OTLP exporter and the local viewer. Idempotent. |
+| `configure(endpoint=None, service_name=None, send_content=True, local_viewer=True, ui_url=None, quiet=False, trace_links=False, tracer_provider=None)` | Sets up the OTLP exporter and the local viewer. Idempotent. |
 | `instrument_pydantic_ai()` | Turns on pydantic-ai instrumentation for all agents. |
 | `instrument_langchain()` | LangChain / LangGraph via OpenInference. |
 | `instrument_openai()` | OpenAI SDK via OpenInference. |
@@ -122,6 +122,26 @@ export OTEL_EXPORTER_OTLP_PROTOCOL=http/protobuf
 
 **Logfire vs openlogfire:** the same three-line shape and a printed link, but no account,
 token or project. It is plain OTLP/HTTP to a viewer on your machine (or one you host).
+
+## Using with an existing OpenTelemetry setup
+
+`configure()` never fights over the global provider. It picks one in this order:
+
+1. `tracer_provider=` if you pass an SDK `TracerProvider`: openlogfire attaches to it.
+2. Else, if some other code already set a global SDK `TracerProvider` (your app, Pipecat tracing, a
+   leftover `logfire.configure()`): openlogfire attaches to that one. It keeps your Resource and
+   service name, calls no `set_tracer_provider` and so logs no `Overriding of current TracerProvider`.
+3. Else it creates its own provider and sets it as the global one.
+4. If the global provider is a non-SDK one, openlogfire uses its own provider (not global) for
+   `instrument_*()` and prints one note on stderr (silence with `quiet=True`).
+
+"Attach" means adding an OTLP exporter next to whatever exporters the provider already has, which keep working.
+To send to the viewer and another backend (Grafana, Jaeger, ...), keep your own exporter on the provider and call
+`openlogfire.configure()` after you set it up. Spans from `trace.get_tracer(...)` then reach both.
+
+**`uvicorn --reload` / multi-worker / Pipecat:** each restart or worker runs `configure()` again. A lock file
+in the data dir makes sure only one local viewer is started; the others reuse it. For Pipecat, enable its
+tracing first, then call `openlogfire.configure()` so it attaches to Pipecat's provider.
 
 ## Optional: shared viewer in Docker
 

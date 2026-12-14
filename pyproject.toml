@@ -7,7 +7,7 @@ name = "openlogfire"
 version = "0.2.0"
 description = "Logfire-style tracing for AI agents: a one-line client plus a local OTLP trace viewer"
 readme = "README.md"
-requires-python = ">=3.12"
+requires-python = ">=3.10"
 license = "MIT"
 license-files = ["LICENSE"]
 keywords = ["opentelemetry", "tracing", "llm", "agents", "observability", "otlp"]
