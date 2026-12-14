@@ -750,11 +750,12 @@ class Store:
 
         return (q("page_count") - q("freelist_count")) * q("page_size")
 
-    def _total_bytes(self) -> int:
-        """Live bytes (file size minus free pages) of every shard plus the catalog."""
+    def _total_bytes(self, used: bool = False) -> int:
+        """Bytes of every shard plus the catalog: on disk (files and WAL), or only live pages (``used``: file size
+        minus free pages, which later inserts reuse)."""
         total = sum(os.path.getsize(self.db_path + s) for s in ("", "-wal") if os.path.exists(self.db_path + s))
         for p in self.partitions():
-            conn = POOL.reader(p["path"])
+            conn = POOL.reader(p["path"]) if used else None
             total += self._used(conn) if conn is not None else p["bytes"]
         return total
 
@@ -771,13 +772,15 @@ class Store:
             if victim is not None:
                 removed += self._drop_shard(victim["project_id"], victim["month"])
                 continue
+            if self._total_bytes(used=True) <= max_bytes:
+                break  # trimmed rows free pages inside the files; they are reused, the files stop growing
             p = parts[0]
             conn = POOL.reader(p["path"])
             n_traces = conn.execute("SELECT COUNT(*) FROM trace_summary").fetchone()[0] if conn is not None else 0
             if n_traces == 0:
                 removed += self._drop_shard(p["project_id"], p["month"])
                 continue
-            budget = max(self._used(conn) - (self._total_bytes() - max_bytes), 0)
+            budget = max(self._used(conn) - (self._total_bytes(used=True) - max_bytes), 0)
             removed += self._delete_rows(p["project_id"], p["month"], "1", (), vacuum=False,
                                          chunk=max(1, min(200, n_traces // 20)), budget_bytes=budget)
         return removed

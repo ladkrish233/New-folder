@@ -118,6 +118,7 @@ def _configure(conn: sqlite3.Connection, writer: bool) -> None:
         conn.execute("PRAGMA synchronous=NORMAL")  # WAL + NORMAL: survives an app crash; a power cut may lose the last commits
         conn.execute("PRAGMA cache_size=-32768")
         conn.execute("PRAGMA wal_autocheckpoint=8000")
+        conn.execute("PRAGMA journal_size_limit=8388608")  # a checkpoint shrinks the WAL back to 8 MiB instead of leaving it
     else:
         conn.execute("PRAGMA cache_size=-8192")
         conn.execute("PRAGMA query_only=ON")

@@ -286,11 +286,11 @@ def test_cleanup_max_bytes_trims_oldest_first(tmp_path):
         now = time.time_ns()  # the current month: live data, so rows are trimmed rather than the shard dropped
         store.upsert_spans(1, [make_span(trace_id=_tid(i), span_id=_sid(i), start_ns=now - (11 - i) * 1000,
                                          content="".join(rnd.choices("abcdefghij0123456789", k=50_000))) for i in range(1, 11)])
-        cap = store._total_bytes() // 2
+        cap = store._total_bytes(used=True) // 2
         assert store.cleanup(max_bytes=cap) > 0
         remaining = {t.trace_id for t in store.list_traces(1)}
         assert remaining and _tid(10) in remaining and _tid(1) not in remaining
-        assert store._total_bytes() <= cap
+        assert store._total_bytes(used=True) <= cap
 
 
 def test_agent_only_filters_traces_and_service_spans_like_is_agent_span(tmp_path):

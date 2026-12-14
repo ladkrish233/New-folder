@@ -160,11 +160,11 @@ def test_max_bytes_trims_rows_instead_of_dropping_a_shard_being_written(store, t
     rnd = random.Random(5)
     now = time.time_ns()  # the current month: live data
     store.upsert_spans(1, [sp(i, 1, now - (9 - i) * 1000, content="".join(rnd.choices("abcdefghijklmnop", k=300_000))) for i in range(1, 9)])
-    cap = store._total_bytes() // 2
+    cap = store._total_bytes(used=True) // 2
     assert store.cleanup(max_bytes=cap) > 0  # default min_idle_s=300: the shard was just written
     assert shard_files(tmp_path) == [month_of_ns(now) + ".db"]
     left = [t.trace_id for t in store.list_traces(1)]
-    assert left and (8).to_bytes(16, "big") in left and (1).to_bytes(16, "big") not in left and store._total_bytes() <= cap
+    assert left and (8).to_bytes(16, "big") in left and (1).to_bytes(16, "big") not in left and store._total_bytes(used=True) <= cap
 
 
 # -- backpressure ------------------------------------------------------------------------------------
@@ -414,3 +414,35 @@ def test_keyset_pagination_with_equal_start_times(store):
         seen += [t.trace_id for t in page]
         after = (page[-1].start_ns, page[-1].trace_id)
     assert len(seen) == 8 and len(set(seen)) == 8 and seen[0] == (8).to_bytes(16, "big")
+
+
+# -- read/write separation ---------------------------------------------------------------------------
+
+def test_readers_are_read_only_and_not_blocked_by_an_open_write_transaction(store):
+    store.upsert_spans(1, [sp(1, 1)])
+    path = store.path_of(1, store.months(1)[0])
+    r = POOL.reader(path)
+    with pytest.raises(sqlite3.OperationalError):
+        r.execute("DELETE FROM spans")
+    with pytest.raises(sqlite3.OperationalError):
+        r.execute("CREATE TABLE x (a)")
+    w = POOL.writer(path)
+    w.execute("BEGIN IMMEDIATE")  # the writer is mid-transaction and holds the write lock...
+    w.execute("DELETE FROM spans")
+    try:
+        t0 = time.time()
+        assert len(store.list_traces(1)) == 1 and len(store.get_trace(1, (1).to_bytes(16, "big"))) == 1  # ...readers still see the snapshot
+        assert time.time() - t0 < 1
+    finally:
+        w.execute("ROLLBACK")
+
+
+def test_writer_survives_its_shard_being_dropped_by_another_process(store, tmp_path):
+    store.upsert_spans(1, [sp(1, 1)])
+    path = store.path_of(1, store.months(1)[0])
+    for suffix in ("", "-wal", "-shm"):  # what a separate `traceviewer cleanup` process does
+        if os.path.exists(path + suffix):
+            os.remove(path + suffix)
+    store.upsert_spans(1, [sp(2, 1)])
+    assert os.path.exists(path)
+    assert [t.trace_id for t in store.list_traces(1)] == [(2).to_bytes(16, "big")]
