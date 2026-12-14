@@ -135,7 +135,11 @@ def to_spans(
                     resource=resource_json,
                     received_at=received_at,
                 )
-                spans.append(normalize(span, raw) if normalize else span)
+                try:
+                    spans.append(normalize(span, raw) if normalize else span)
+                except Exception:
+                    logger.exception("ingest: normalizer failed, rejecting span")
+                    rejected += 1
     return spans, rejected
 
 
@@ -186,7 +190,7 @@ class Ingestor:
             s for t in {s.trace_id for s in batch}
             for s in store.get_trace(t) if (s.trace_id, s.span_id) not in new
         ]
-        return batch + [s for s in resolve_sessions(batch + old) if s not in batch]
+        return batch + [s for s in resolve_sessions(batch + old) if (s.trace_id, s.span_id) not in new]
 
     def submit(self, req: ExportTraceServiceRequest) -> int:
         """Enqueue; returns rejected-span count. Raises queue.Full on backpressure."""

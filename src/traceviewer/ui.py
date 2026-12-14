@@ -50,31 +50,29 @@ def trace_detail(request: Request, trace_id: str, store: Store = Depends(get_sto
     t0 = min((s.start_ns for s in spans if s.start_ns is not None), default=0)
     t1 = max((s.end_ns for s in spans if s.end_ns is not None), default=t0)
     total = max(t1 - t0, 1)
-    by_id = {s.span_id: s for s in spans}
-    depth: dict[bytes, int] = {}
-
-    def d(s) -> int:
-        if s.span_id not in depth:
-            p = by_id.get(s.parent_span_id)
-            depth[s.span_id] = 0 if p is None else d(p) + 1
-        return depth[s.span_id]
-
+    by_id = {s.span_id for s in spans}
     kids: dict[bytes | None, list] = {}
     for s in spans:  # store order is start_ns
         p = s.parent_span_id if s.parent_span_id in by_id else None
         kids.setdefault(p, []).append(s)
     rows: list[dict] = []
+    done: set[bytes] = set()
 
-    def walk(parent):  # depth-first so children follow their parent
-        for s in kids.get(parent, []):
+    def walk(items, parent, depth):  # depth-first so children follow their parent
+        for s in items:
+            if s.span_id in done:  # cycle guard
+                continue
+            done.add(s.span_id)
             st = (s.start_ns if s.start_ns is not None else t0) - t0
             en = (s.end_ns if s.end_ns is not None else t0 + st) - t0
-            rows.append(dict(span=s, depth=d(s), has_kids=s.span_id in kids,
+            rows.append(dict(span=s, depth=depth, has_kids=s.span_id in kids,
                              parent=parent, left=100 * st / total,
                              width=max(100 * (en - st) / total, 0.5)))
-            walk(s.span_id)
+            walk(kids.get(s.span_id, []), s.span_id, depth + 1)
 
-    walk(None)
+    walk(kids.get(None, []), None, 0)
+    for s in spans:  # self-parent / cycles are unreachable from roots: show them as roots
+        walk([s], None, 0)
     return templates.TemplateResponse(request, "trace.html", {
         "trace_id": trace_id, "rows": rows, "total_ns": total, "spans": spans})
 
@@ -121,10 +119,11 @@ def _view(content: dict, name: str | None, attrs: dict) -> dict:
 @router.get("/traces/{trace_id}/spans/{span_id}", response_class=HTMLResponse)
 def span_detail(request: Request, trace_id: str, span_id: str, store: Store = Depends(get_store)):
     sid = _hex(span_id)
-    span = next((s for s in store.get_trace(_hex(trace_id)) if s.span_id == sid), None)
+    tid = _hex(trace_id)
+    span = next((s for s in store.get_trace(tid) if s.span_id == sid), None)
     if span is None:
         raise HTTPException(404, "span not found")
-    raw = store.get_span_content(sid)  # fetched only for this span
+    raw = store.get_span_content(tid, sid)  # fetched only for this span
     attrs = _loads(span.attributes)
     attrs = attrs if isinstance(attrs, dict) else {}
     content = _loads(raw)

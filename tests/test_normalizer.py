@@ -70,10 +70,10 @@ def test_kinds_promoted_fields_tokens_and_content(tmp_path):
     assert by[ROOT].tokens_in is None
     assert "gen_ai.aggregated_usage.input_tokens" in by[ROOT].attributes
     assert "gen_ai.input.messages" not in by[CHAT1].attributes
-    content = json.loads(st.get_span_content(TOOL))
+    content = json.loads(st.get_span_content(TID, TOOL))
     assert json.loads(content["tool_arguments"]) == {"q": 1} and content["tool_result"] == "42"
-    assert "audio.blob" not in by[TOOL].attributes and "audio" not in st.get_span_content(TOOL)
-    root = json.loads(st.get_span_content(ROOT))
+    assert "audio.blob" not in by[TOOL].attributes and "audio" not in st.get_span_content(TID, TOOL)
+    root = json.loads(st.get_span_content(TID, ROOT))
     assert root["output"] == "bye" and "hi" in root["input"]
     (t,) = st.list_traces()
     assert (t.tokens_in, t.tokens_out) == (300, 50)

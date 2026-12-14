@@ -35,14 +35,20 @@ _CONTENT_KEYS = {
     "gen_ai.tool.call.result": "tool_result", "tool_response": "tool_result",
 }
 
-# USD per 1M tokens (in, out); matched by model prefix. shortcut: tiny static table,
+# USD per 1M tokens (in, out); matched by exact model name (dated snapshots reduce to the base name). shortcut: tiny static table,
 # move to config when more models matter.
-PRICES = {"gpt-4o-mini": (0.15, 0.60), "gpt-4o": (2.50, 10.00), "gpt-4.1": (2.00, 8.00)}
+PRICES = {
+    "gpt-4o-mini": (0.15, 0.60), "gpt-4o": (2.50, 10.00),
+    "gpt-4.1-mini": (0.40, 1.60), "gpt-4.1-nano": (0.10, 0.40), "gpt-4.1": (2.00, 8.00),
+}
+# A dated snapshot suffix (gpt-4o-2024-08-06) still prices as its base model; any other
+# suffix (gpt-4.1-mini under gpt-4.1) is a different model and must not match the shorter key.
+_SNAPSHOT = re.compile(r"-\d{4}-\d{2}-\d{2}$")
 
 
 def _kind(attrs: dict[str, Any], name: str) -> str:
     op = attrs.get("gen_ai.operation.name")
-    if op in _OPS:
+    if isinstance(op, str) and op in _OPS:  # non-hashable attrs (lists/dicts) must not raise
         return _OPS[op]
     for k in _VENDOR_KEYS:
         v = attrs.get(k)
@@ -54,10 +60,20 @@ def _kind(attrs: dict[str, Any], name: str) -> str:
 def _cost(model: str | None, tin: int | None, tout: int | None) -> float | None:
     if not model or tin is None and tout is None:
         return None
-    for prefix in sorted(PRICES, key=len, reverse=True):
-        if model.startswith(prefix):
-            pin, pout = PRICES[prefix]
-            return ((tin or 0) * pin + (tout or 0) * pout) / 1e6
+    price = PRICES.get(_SNAPSHOT.sub("", model))
+    if price is None:
+        return None
+    return ((tin or 0) * price[0] + (tout or 0) * price[1]) / 1e6
+
+
+def _tokens(v: Any) -> int | None:
+    """Token counts arrive as ints, numeric strings, or junk; junk becomes None."""
+    if isinstance(v, bool):
+        return None
+    if isinstance(v, (int, float)):
+        return int(v)
+    if isinstance(v, str) and v.strip().lstrip("-").isdigit():
+        return int(v)
     return None
 
 
@@ -94,12 +110,13 @@ def normalize_span(span: Span, raw: Any) -> Span:
         if k in attrs:
             content[field] = _content_value(attrs.pop(k))
     span.semantic_kind = _kind(attrs, span.name or "")
-    span.operation_name = attrs.get("gen_ai.operation.name")
+    op = attrs.get("gen_ai.operation.name")
+    span.operation_name = op if isinstance(op, str) else None
     model = attrs.get("gen_ai.response.model") or attrs.get("gen_ai.request.model")
     span.model = model if isinstance(model, str) else None
     # Leaf usage only; gen_ai.aggregated_usage.* stays in attributes, never promoted.
-    span.tokens_in = attrs.get("gen_ai.usage.input_tokens", attrs.get("gen_ai.usage.prompt_tokens"))
-    span.tokens_out = attrs.get("gen_ai.usage.output_tokens", attrs.get("gen_ai.usage.completion_tokens"))
+    span.tokens_in = _tokens(attrs.get("gen_ai.usage.input_tokens", attrs.get("gen_ai.usage.prompt_tokens")))
+    span.tokens_out = _tokens(attrs.get("gen_ai.usage.output_tokens", attrs.get("gen_ai.usage.completion_tokens")))
     span.cost = _cost(span.model, span.tokens_in, span.tokens_out)
     span.attributes = json.dumps(attrs)
     span.content = json.dumps(content) if content else None

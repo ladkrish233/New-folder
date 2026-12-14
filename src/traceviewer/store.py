@@ -7,11 +7,14 @@ Read summaries are SQL views because traces are never finalized.
 
 from __future__ import annotations
 
+import logging
 import sqlite3
 import time
 from pathlib import Path
 
 from .models import SessionSummary, Span, TraceFilter, TraceSummary
+
+logger = logging.getLogger(__name__)
 
 _SCHEMA = """
 CREATE TABLE IF NOT EXISTS spans (
@@ -40,10 +43,12 @@ CREATE TABLE IF NOT EXISTS spans (
 ) WITHOUT ROWID;
 
 CREATE TABLE IF NOT EXISTS span_content (
-    span_id BLOB PRIMARY KEY,
+    trace_id BLOB NOT NULL,
+    span_id BLOB NOT NULL,
     content TEXT,
-    content_bytes INTEGER
-);
+    content_bytes INTEGER,
+    PRIMARY KEY (trace_id, span_id)
+) WITHOUT ROWID;
 
 CREATE INDEX IF NOT EXISTS idx_spans_trace_start ON spans (trace_id, start_ns);
 CREATE INDEX IF NOT EXISTS idx_spans_session ON spans (session_id, start_ns)
@@ -143,9 +148,9 @@ ON CONFLICT(trace_id, span_id) DO UPDATE SET
 """
 
 _UPSERT_CONTENT = """
-INSERT INTO span_content (span_id, content, content_bytes)
-VALUES (?, ?, ?)
-ON CONFLICT(span_id) DO UPDATE SET
+INSERT INTO span_content (trace_id, span_id, content, content_bytes)
+VALUES (?, ?, ?, ?)
+ON CONFLICT(trace_id, span_id) DO UPDATE SET
     content = excluded.content,
     content_bytes = excluded.content_bytes
 """
@@ -239,6 +244,10 @@ class Store:
     def __init__(self, db_path: str | Path):
         self.db_path = str(db_path)
         self._conn = self._connect()
+        cols = [r["name"] for r in self._conn.execute("PRAGMA table_info(span_content)")]
+        if cols and "trace_id" not in cols:
+            # shortcut: pre-0.1 span_id-only table cannot be re-keyed (no trace_id); content is dropped
+            self._conn.execute("DROP TABLE span_content")
         self._conn.executescript(_SCHEMA)
 
     def _connect(self) -> sqlite3.Connection:
@@ -270,7 +279,7 @@ class Store:
             return 0
         rows = [_span_row(span) for span in spans]
         content_rows = [
-            (span.span_id, span.content, len(span.content.encode("utf-8")))
+            (span.trace_id, span.span_id, span.content, len(span.content.encode("utf-8")))
             for span in spans
             if span.content is not None
         ]
@@ -293,17 +302,25 @@ class Store:
         ).fetchall()
         return [_span_from_row(row) for row in rows]
 
-    def get_span_content(self, span_id: bytes) -> str | None:
+    def get_span_content(self, trace_id: bytes, span_id: bytes) -> str | None:
         row = self._conn.execute(
-            "SELECT content FROM span_content WHERE span_id = ?", (span_id,)
+            "SELECT content FROM span_content WHERE trace_id = ? AND span_id = ?",
+            (trace_id, span_id),
         ).fetchone()
         return None if row is None else row["content"]
 
-    def get_span_content_size(self, span_id: bytes) -> int | None:
+    def get_span_content_size(self, trace_id: bytes, span_id: bytes) -> int | None:
         row = self._conn.execute(
-            "SELECT content_bytes FROM span_content WHERE span_id = ?", (span_id,)
+            "SELECT content_bytes FROM span_content WHERE trace_id = ? AND span_id = ?",
+            (trace_id, span_id),
         ).fetchone()
         return None if row is None else row["content_bytes"]
+
+    def get_trace_summary(self, trace_id: bytes) -> TraceSummary | None:
+        row = self._conn.execute(
+            f"SELECT {_TRACE_SUMMARY_COLUMNS} FROM trace_summary WHERE trace_id = ?", (trace_id,)
+        ).fetchone()
+        return None if row is None else _trace_summary_from_row(row)
 
     def list_traces(self, trace_filter: TraceFilter | None = None) -> list[TraceSummary]:
         trace_filter = trace_filter or TraceFilter()
@@ -366,7 +383,18 @@ class Store:
         max_bytes: int | None = None,
         now_ms: int | None = None,
     ) -> int:
-        """Apply retention; returns spans deleted. No limits set deletes nothing."""
+        """Apply retention; returns spans deleted. No limits set deletes nothing.
+        Retries a few times if another writer holds the lock."""
+        for attempt in range(4):
+            try:
+                return self._cleanup(retention_days, max_bytes, now_ms)
+            except sqlite3.OperationalError as e:
+                if "locked" not in str(e) or attempt == 3:
+                    raise
+                time.sleep(0.5 * (attempt + 1))
+        return 0  # unreachable
+
+    def _cleanup(self, retention_days, max_bytes, now_ms) -> int:
         deleted = 0
         if retention_days is not None:
             cutoff = (now_ms if now_ms is not None else _now_ms()) - retention_days * 86_400_000
@@ -379,8 +407,11 @@ class Store:
                     break
                 deleted += n
         if deleted:
-            self._conn.execute("VACUUM")
-            self._conn.execute("PRAGMA wal_checkpoint(TRUNCATE)")
+            try:  # space reclaim is best effort; the deletes already committed
+                self._conn.execute("VACUUM")
+                self._conn.execute("PRAGMA wal_checkpoint(TRUNCATE)")
+            except sqlite3.OperationalError:
+                logger.warning("cleanup: vacuum skipped (database busy)")
         return deleted
 
     def _used_bytes(self) -> int:
@@ -395,7 +426,7 @@ class Store:
         self._conn.execute("BEGIN IMMEDIATE")
         try:
             self._conn.execute(
-                f"DELETE FROM span_content WHERE span_id IN (SELECT span_id FROM ({pick}))", params
+                f"DELETE FROM span_content WHERE (trace_id, span_id) IN ({pick})", params
             )
             cur = self._conn.execute(
                 f"DELETE FROM spans WHERE (trace_id, span_id) IN ({pick})", params

@@ -141,14 +141,16 @@ def get_trace(trace_id: str, store: Store = Depends(get_store)) -> TraceDetail:
     spans = store.get_trace(tid)
     if not spans:
         raise HTTPException(404, "trace not found")
-    summary = next(t for t in store.list_traces() if t.trace_id == tid)
+    summary = store.get_trace_summary(tid)
+    if summary is None:
+        raise HTTPException(404, "trace not found")
     return TraceDetail(summary=TraceSummaryOut.of(summary), roots=build_tree(spans))
 
 
 @router.get("/traces/{trace_id}/spans/{span_id}/content", response_model=SpanContent)
 def get_span_content(trace_id: str, span_id: str, store: Store = Depends(get_store)) -> SpanContent:
     sid = _hex(span_id)
-    content = store.get_span_content(sid)
+    content = store.get_span_content(_hex(trace_id), sid)
     if content is None:
         raise HTTPException(404, "no content for span")
     return SpanContent(span_id=sid.hex(), content=content)

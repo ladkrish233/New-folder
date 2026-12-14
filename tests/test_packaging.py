@@ -1,5 +1,6 @@
 """Static checks for the shipping artifacts (no Docker required)."""
 
+import re
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -13,7 +14,7 @@ def _read(name: str) -> str:
 
 def test_dockerfile_uses_python_312_slim():
     dockerfile = _read("Dockerfile")
-    assert "FROM python:3.12-slim" in dockerfile
+    assert re.search(r"^FROM python:3\.12\.\d+-slim$", dockerfile, re.M)
 
 
 def test_dockerfile_installs_requirements():
@@ -95,3 +96,11 @@ def test_gitignore_covers_local_artifacts():
 def test_ui_assets_are_packaged():
     pyproject = _read("pyproject.toml")
     assert "package-data" in pyproject and "templates" in pyproject and "static" in pyproject
+
+
+def test_runtime_requirements_are_pinned_and_exclude_test_tools():
+    runtime = _read("requirements.txt").splitlines()
+    assert all("==" in line for line in runtime if line.strip())
+    assert not any(line.startswith(("pytest", "httpx")) for line in runtime)
+    dev = _read("requirements-dev.txt")
+    assert "-r requirements.txt" in dev and "pytest==" in dev and "httpx==" in dev
