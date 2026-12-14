@@ -41,12 +41,12 @@
 
 {% if is_agent %}<div class="tabp chat" data-pane="run">
 {% for c in cards %}{% if c.kind == "system" %}<details class="sys"><summary>System prompt</summary><pre>{{ c.text }}</pre></details>
-{% elif c.kind == "user" %}<div class="msg user"><div class="bubble">{{ c.text }}</div></div>
+{% elif c.kind == "user" %}<div class="msg user"><div class="bubble">{{ c.text|trim }}</div></div>
 {% elif c.kind == "thinking" %}<details class="think"><summary>Thinking</summary><div class="bubble">{{ c.text or "(empty)" }}</div></details>
 {% elif c.kind == "tool" %}<details class="tcard{{ ' err' if c.err }}"{{ ' open' if c.err }}><summary><svg class="ic" viewBox="0 0 16 16" aria-hidden="true"><path d="M10.5 2.5a3 3 0 00-2.8 4L2.5 11.7a1.4 1.4 0 002 2L9.7 8.5a3 3 0 004-2.8l-1.9 1.9-1.6-.4-.4-1.6z"/></svg><b>{{ c.name }}</b>
   {% if c.args is not none %}<span class="argp">{{ c.args|tojson|truncate(80, true) }}</span>{% endif %}{% if c.err %}<span class="pill exc">error</span>{% endif %}</summary>
   <div class="tb"><div class="lbl">Arguments</div>{{ tree(c.args, false, 1) }}{% if c.has_result %}<div class="lbl">Result</div>{{ resultview(c.result) }}{% endif %}</div></details>
-{% else %}<div class="msg asst"><div class="bubble">{{ c.text }}</div></div>{% endif %}
+{% else %}<div class="msg asst"><div class="bubble">{{ c.text|trim }}</div></div>{% endif %}
 {% else %}<p class="empty">No conversation recorded for this run.</p>{% endfor %}</div>{% endif %}
 
 <div class="tabp" data-pane="details"{{ " hidden" if is_agent }}>
