@@ -1,0 +1,75 @@
+"""Phase 2 / 1: Agent runs vs All traces, framework plumbing noise, one row per agent run."""
+
+import pytest
+from fastapi.testclient import TestClient
+
+from traceviewer.agentrun import agent_name, is_noise
+from traceviewer.app import create_app
+from traceviewer.config import Config
+from traceviewer.models import Span
+from traceviewer.store import Store
+
+FAST = "opentelemetry.instrumentation.fastapi"
+
+
+def _x(name, **kw):
+    return Span(trace_id=b"t", span_id=b"\x01", name=name, start_ns=0, end_ns=kw.pop("end", 5), **kw)
+
+
+@pytest.mark.parametrize("name,kw,leaf,noise", [
+    ("POST /chat http send", {}, True, True),
+    ("/chat http receive", {}, False, True),
+    ("FastAPI arguments", {}, True, True),
+    ("anything", {"scope_name": FAST}, False, True),
+    ("anything", {"scope_name": "opentelemetry.instrumentation.asgi"}, True, True),
+    ("anything", {"attributes": '{"fastapi.route.name":"chat"}'}, False, True),
+    ("anything", {"scope_name": FAST, "error": True}, False, False),
+    ("invoke_agent bot", {"scope_name": FAST, "operation_name": "invoke_agent"}, False, False),
+    ("my fastapi helper", {"scope_name": "myapp"}, False, False),
+])
+def test_framework_plumbing_is_noise(name, kw, leaf, noise):
+    assert is_noise(_x(name, **kw), leaf) is noise
+
+
+def test_agent_name():
+    assert agent_name([_x("POST /x"), _x("invoke_agent bot", operation_name="invoke_agent")]) == "bot"
+    assert agent_name([_x("run", semantic_kind="agent", attributes='{"gen_ai.agent.name":"planner"}')]) == "planner"
+    assert agent_name([_x("POST /x")]) is None
+
+
+def _sp(n, parent=None, **kw):
+    d = dict(name=f"s{n}", start_ns=1000 + n, end_ns=1100 + n, service_name="svc", error=False)
+    d.update(kw)
+    return Span(trace_id=(1).to_bytes(16, "big"), span_id=n.to_bytes(8, "big"),
+                parent_span_id=parent.to_bytes(8, "big") if parent else None, **d)
+
+
+@pytest.fixture
+def client(tmp_path):
+    store = Store(tmp_path / "t.db")
+    store.upsert_spans(1, [
+        _sp(1, name="POST /chat", scope_name=FAST),
+        _sp(2, 1, name="invoke_agent bot", operation_name="invoke_agent", semantic_kind="agent"),
+        _sp(3, 1, name="execute_tool lookup", operation_name="execute_tool", semantic_kind="tool"),
+        _sp(4, 1, name="POST /chat http send", scope_name="opentelemetry.instrumentation.asgi"),
+    ])
+    store.upsert_spans(1, [  # plain web trace: only visible under "All traces"
+        Span(trace_id=(2).to_bytes(16, "big"), span_id=(9).to_bytes(8, "big"), name="GET /health", start_ns=5000, end_ns=5001,
+             service_name="web", error=False)])
+    yield TestClient(create_app(Config(db_path=str(tmp_path / "t.db")), store=store))
+    store.close()
+
+
+def test_agent_runs_is_default_and_groups_hoisted_rows_under_the_agent_run(client):
+    html = client.get("/").text
+    assert 'id="mode"' in html and "Agent runs" in html and "All traces" in html
+    assert 'data-all="0" aria-pressed="true"' in html
+    assert "POST /chat" not in html and "GET /health" not in html  # plumbing and non-agent traces hidden
+    assert html.count('class="row"') == 1 and html.count('class="row hidden"') == 2  # one run row, two children under it
+    assert 'class="spanlink synth"' in html and ">bot<" in html
+
+
+def test_all_traces_shows_everything(client):
+    html = client.get("/?all=1").text
+    assert 'data-all="1" aria-pressed="true"' in html
+    assert "POST /chat" in html and "GET /health" in html and 'class="spanlink synth"' not in html

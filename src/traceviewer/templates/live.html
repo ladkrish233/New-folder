@@ -7,6 +7,7 @@
   <label class="search"><input type="search" id="q" placeholder="Search your spans..." aria-label="Search spans" autocomplete="off">
     <svg class="ic" viewBox="0 0 16 16" aria-hidden="true"><circle cx="7" cy="7" r="4.5"/><path d="M10.5 10.5L14 14"/></svg></label>
   <span class="grow"></span>
+  {% if not embed %}<div class="seg" id="mode" role="group" aria-label="View mode"><button type="button" data-all="0" aria-pressed="{{ 'false' if show_all else 'true' }}">Agent runs</button><button type="button" data-all="1" aria-pressed="{{ 'true' if show_all else 'false' }}">All traces</button></div>{% endif %}
   <select id="range" aria-label="Time range" data-default="{{ range }}">
     <option value="300">Last 5 minutes</option><option value="3600">Last hour</option>
     <option value="86400">Last 24 hours</option><option value="0">All time</option></select>
@@ -14,7 +15,7 @@
     <label>Service <select id="f-svc"><option value="">All services</option>
       {% for s in services %}<option>{{ s }}</option>{% endfor %}</select></label>
     <label class="chk"><input type="checkbox" id="f-err"> Errors only</label>
-    <label class="chk"><input type="checkbox" id="f-all"> Show all spans (incl. HTTP/MCP)</label></div></details>
+    {% if embed %}<label class="chk"><input type="checkbox" id="f-all"> Show all spans (incl. HTTP/MCP)</label>{% endif %}</div></details>
 </div>
 <div class="hist" id="hist"><svg id="hist-svg" viewBox="0 0 1000 56" preserveAspectRatio="none" role="img" aria-label="Spans over time"></svg>
   <div class="hist-y"><span id="hist-max">0</span><span>0</span></div><div class="hist-x" id="hist-x"></div></div>

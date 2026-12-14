@@ -173,3 +173,6 @@ table.grid td{padding:8px;border-bottom:1px solid var(--line);vertical-align:mid
 .code{position:relative}.code pre{margin:6px 0;padding-right:70px}.code .copy{position:absolute;top:10px;right:8px;height:24px}
 .firstrun{margin:8px 16px;padding:12px 16px;border:1px dashed var(--line2);border-radius:8px;flex:none;max-height:42vh;overflow:auto}.firstrun h2{font-size:14px;margin:0 0 6px}
 @media (max-width:767px){.settings{grid-template-columns:1fr}.tabs.side{flex-direction:row;flex-wrap:wrap}.who{display:none}}
+/* view-mode toggle, synthetic agent-run row */
+.seg{display:flex;border:1px solid var(--line2);border-radius:8px;overflow:hidden}.seg button{border:0;border-radius:0;height:30px;background:var(--bg)}.seg button[aria-pressed=true]{background:var(--sel);font-weight:600}
+.spanlink.synth{font-weight:600}

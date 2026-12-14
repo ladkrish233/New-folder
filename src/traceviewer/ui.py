@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
 import re
 import zlib
@@ -14,10 +15,10 @@ from fastapi.responses import HTMLResponse
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 
-from .agentrun import _val, conversation, flat_record, is_agent_span, is_noise, pair_tool_call, service_stats, usage
+from .agentrun import _val, agent_name, conversation, flat_record, is_agent_span, is_noise, pair_tool_call, service_stats, usage
 from .api import _hex, get_store
 from .auth import Scope, current_user, get_auth, ui_scope
-from .models import TraceFilter
+from .models import Span, TraceFilter
 from .store import Store
 
 HERE = Path(__file__).parent
@@ -111,7 +112,7 @@ def trace_list(request: Request, theme: str = "", all: int = 0, store: Store = D
         flash = m.group(1) if m else None
     resp = templates.TemplateResponse(request, "live.html", {
         "groups": groups, "services": _services(groups), "theme": _theme(theme), "embed": False, "range": "3600", "poll": True,
-        "title": "Live", "expand": False, "first_run": first_run, "flash_token": flash,
+        "title": "Live", "expand": False, "show_all": bool(all), "first_run": first_run, "flash_token": flash,
         "endpoint": f"{request.url.scheme}://{request.url.hostname}:{get_auth(request).config.otlp_port}"})
     if flash:
         resp.delete_cookie("olf_flash", path="/")
@@ -185,7 +186,22 @@ def _visible(spans, show_all: bool):
         while p in noise and hops < len(spans):
             p, hops = parent[p], hops + 1
         out.append(s if p == s.parent_span_id else replace(s, parent_span_id=p))
+    ids = {s.span_id for s in out}
+    tops = [s for s in out if s.parent_span_id not in ids]
+    name = agent_name(out)
+    if noise and len(tops) > 1 and name:  # a hidden parent left several top rows: hang them under one agent-run row
+        rid = _run_id(out[0].trace_id)
+        starts, ends = [s.start_ns for s in out if s.start_ns is not None], [s.end_ns for s in out if s.end_ns is not None]
+        top = {s.span_id for s in tops}
+        out = [Span(trace_id=out[0].trace_id, span_id=rid, name=name, start_ns=min(starts, default=None), end_ns=max(ends, default=None),
+                    service_name=tops[0].service_name, semantic_kind="agent", error=False)] + \
+              [replace(s, parent_span_id=rid) if s.span_id in top else s for s in out]
     return out
+
+
+def _run_id(trace_id: bytes) -> bytes:
+    """Span id of the synthetic agent-run row of a trace."""
+    return hashlib.sha1(b"run" + trace_id).digest()[:8]
 
 
 def _rows(spans, show_all: bool = False) -> tuple[list[dict], int]:
@@ -209,7 +225,7 @@ def _rows(spans, show_all: bool = False) -> tuple[list[dict], int]:
             st = (s.start_ns if s.start_ns is not None else t0) - t0
             en = (s.end_ns if s.end_ns is not None else t0 + st) - t0
             g = pg + (i < len(items) - 1,) if depth else ()  # tree guides: does the line continue below?
-            rows.append(dict(span=s, depth=depth, sub=_sub(s), label=_label(s), dur=_dur(s), has_kids=s.span_id in kids,
+            rows.append(dict(span=s, synthetic=s.span_id == _run_id(s.trace_id), depth=depth, sub=_sub(s), label=_label(s), dur=_dur(s), has_kids=s.span_id in kids,
                              parent=parent, left=100 * st / total, guides=g, descendants=0, err_desc=0,
                              tok_in=0, tok_out=0, noise=is_noise(s, s.span_id not in kids),
                              width=max(100 * (en - st) / total, 0.5)))

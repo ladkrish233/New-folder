@@ -67,7 +67,14 @@
   var host = views.closest(".center"); host.scrollTop = host.scrollHeight;
   if (q) q.addEventListener("input", function () { query = q.value.trim().toLowerCase(); layout(); });
   if (rangeEl) rangeEl.addEventListener("change", function () { range = +rangeEl.value; layout(); });
-  var fs = $("f-svc"), fe = $("f-err"), fa = $("f-all");
+  var fs = $("f-svc"), fe = $("f-err"), fa = $("f-all"), mode = $("mode");
+  if (mode) mode.addEventListener("click", function (e) {
+    var b = e.target.closest("button"); if (!b) return;
+    showAll = b.dataset.all === "1";
+    mode.querySelectorAll("button").forEach(function (x) { x.setAttribute("aria-pressed", String(x === b)); });
+    var u = new URL(location.href); if (showAll) u.searchParams.set("all", "1"); else u.searchParams.delete("all");
+    history.replaceState(null, "", u.href); refresh();
+  });
   if (fs) fs.addEventListener("change", function () { svc = fs.value; layout(); });
   if (fe) fe.addEventListener("change", function () { errOnly = fe.checked; layout(); });
   if (fa) { fa.checked = showAll; fa.addEventListener("change", function () { showAll = fa.checked; refresh(); }); }
@@ -102,12 +109,12 @@
       .then(function (h) { if (my === token) pane.innerHTML = h; })
       .catch(function () { if (my === token) pane.innerHTML = '<div class="empty">Could not load span.</div>'; });
   }
-  function show(row) { load(row.dataset.id, row.querySelector("a.spanlink").dataset.fragment); }
+  function show(row) { var a = row.querySelector("a.spanlink"); if (a) load(row.dataset.id, a.dataset.fragment); }
   views.addEventListener("click", function (e) {
     var tg = e.target.closest("button.box");
     if (tg) { var id = tg.closest(".row").dataset.id; open[id] = tg.getAttribute("aria-expanded") !== "true"; layout(); return; }
     var row = e.target.closest(".row");
-    if (!row || e.metaKey || e.ctrlKey || e.shiftKey || e.button) return; // keep open-in-new-tab working
+    if (!row || !row.querySelector("a.spanlink") || e.metaKey || e.ctrlKey || e.shiftKey || e.button) return; // keep open-in-new-tab working
     e.preventDefault(); show(row);
   });
   // Panel: close, copy, tabs, Pretty|JSON (delegated: the fragment is swapped per span).

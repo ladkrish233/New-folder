@@ -81,6 +81,8 @@ def is_agent_span(s) -> bool:
 _PROTOCOL = re.compile(r"^(MCP |initialize\b|notifications/|tools/|resources/|prompts/|server/|completion/|"
                        r"logging/|sampling/|roots/|ping$)")
 _HTTP = re.compile(r"^(GET|POST|PUT|PATCH|DELETE|HEAD|OPTIONS)\b")
+_PLUMBING = re.compile(r"\bhttp (send|receive)$|^FastAPI\b")  # ASGI send/receive and FastAPI argument spans
+_FRAMEWORK_SCOPE = re.compile(r"fastapi|starlette|asgi", re.I)
 
 
 def is_noise(s, leaf: bool) -> bool:
@@ -95,9 +97,21 @@ def is_noise(s, leaf: bool) -> bool:
         return False
     if is_agent_span(s):
         return False
-    if _HTTP.search(name) or leaf and s.scope_name and "httpx" in s.scope_name:
+    if _HTTP.search(name) or _PLUMBING.search(name) or leaf and s.scope_name and "httpx" in s.scope_name:
+        return True
+    if s.scope_name and _FRAMEWORK_SCOPE.search(s.scope_name) or '"fastapi.' in (s.attributes or ""):
         return True
     return leaf and (s.end_ns is None or s.start_ns is None or s.end_ns == s.start_ns) and not s.attributes
+
+
+def agent_name(spans) -> str | None:
+    """Name of the agent run in a trace (gen_ai.agent.name, else the span name without `invoke_agent `), or None."""
+    s = next((s for s in spans if s.operation_name == "invoke_agent"), None) or next((s for s in spans if s.semantic_kind == "agent"), None)
+    if s is None:
+        return None
+    a = _loads(s.attributes) if s.attributes else None
+    n = a.get("gen_ai.agent.name") if isinstance(a, dict) else None
+    return n if isinstance(n, str) and n else (s.name or "").removeprefix("invoke_agent ").strip() or "agent run"
 
 
 def pair_tool_call(messages: Any, call_id: str | None = None, name: str | None = None, nth: int = 0) -> dict | None:
