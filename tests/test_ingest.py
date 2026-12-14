@@ -83,7 +83,7 @@ def env(tmp_path):
 def _spans(app, db):
     app.state.ingest.flush()
     with Store(db) as s:
-        return s.get_trace(TID)
+        return s.get_trace(1, TID)
 
 
 def _check(spans):

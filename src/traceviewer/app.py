@@ -4,35 +4,49 @@ from __future__ import annotations
 
 import logging
 import os
+from urllib.parse import urlencode
 import queue
+import secrets
 from contextlib import asynccontextmanager
 
-from fastapi import APIRouter, FastAPI, Request, Response
+from fastapi import APIRouter, FastAPI, HTTPException, Request, Response
+from fastapi.responses import JSONResponse, RedirectResponse
 from fastapi.concurrency import run_in_threadpool
 from google.protobuf import json_format
 from opentelemetry.proto.collector.trace.v1.trace_service_pb2 import (
     ExportTraceServiceResponse,
 )
 
+from .admin import router as admin_router
 from .api import router as api_router
+from .auth import NONCE_COOKIE, SESSION_COOKIE, Auth, AuthRequired, Redirect
 from .config import Config, load_config
 from .ingest import DecodeError, Ingestor, TooLarge, decode_request, inflate
 from .store import Store
+from .tenancy import Conflict
 from .ui import router as ui_router, static as ui_static
 
 logger = logging.getLogger(__name__)
 
 
-def _ingest_router(config: Config, ingest: Ingestor) -> APIRouter:
+def _ingest_router(config: Config, ingest: Ingestor, auth: Auth) -> APIRouter:
     router = APIRouter()
 
-    def _decode_submit(body: bytes, enc: str, is_json: bool) -> int:
+    def _decode_submit(body: bytes, enc: str, is_json: bool, project_id: int) -> int:
         if enc == "gzip":
             body = inflate(body, config.max_request_bytes)
-        return ingest.submit(decode_request(body, is_json))
+        return ingest.submit(decode_request(body, is_json), project_id)
 
     @router.post("/v1/traces")
     async def traces(request: Request) -> Response:
+        # Authorize before reading the body: an anonymous caller must not make us buffer 64 MB.
+        try:
+            project_id = await run_in_threadpool(auth.ingest_project, request.headers)
+        except Conflict as e:  # local mode: too many auto-created projects
+            return Response(str(e), status_code=400)
+        if project_id is None:
+            return Response("missing, invalid or revoked write token", status_code=401,
+                            headers={"WWW-Authenticate": 'Bearer realm="openlogfire"'})
         limit = config.max_request_bytes
         ctype = request.headers.get("content-type", "").split(";")[0].strip().lower()
         if ctype not in ("application/json", "application/x-protobuf"):
@@ -51,7 +65,7 @@ def _ingest_router(config: Config, ingest: Ingestor) -> APIRouter:
                 raise DecodeError(f"unsupported content-encoding {enc}")
             is_json = ctype == "application/json"
             # inflate/decode/normalize are CPU-bound: keep them off the event loop
-            rejected = await run_in_threadpool(_decode_submit, bytes(body), enc, is_json)
+            rejected = await run_in_threadpool(_decode_submit, bytes(body), enc, is_json, project_id)
         except TooLarge:
             return Response("request too large", status_code=413)
         except DecodeError as e:
@@ -69,10 +83,10 @@ def _ingest_router(config: Config, ingest: Ingestor) -> APIRouter:
     return router
 
 
-def create_otlp_app(config: Config, ingest: Ingestor) -> FastAPI:
+def create_otlp_app(config: Config, ingest: Ingestor, auth: Auth | None = None) -> FastAPI:
     """Ingest-only app for the OTLP port; shares the UI app's Ingestor."""
     app = FastAPI(title="traceviewer-otlp")
-    app.include_router(_ingest_router(config, ingest))
+    app.include_router(_ingest_router(config, ingest, auth or Auth(config, ingest.db_path)))
 
     @app.get("/healthz")
     def healthz() -> dict[str, str]:
@@ -85,19 +99,50 @@ def create_app(config: Config | None = None, store: Store | None = None,
                ingest: Ingestor | None = None) -> FastAPI:
     config = config or load_config()
     ingest = ingest or Ingestor(config.db_path, config.ingest_queue_size)
+    auth = Auth(config, store.db_path if store else config.db_path)
 
     @asynccontextmanager
     async def lifespan(_: FastAPI):
         yield
         ingest.stop()
+        auth.close()
 
     app = FastAPI(title="traceviewer", lifespan=lifespan)
     app.state.ingest = ingest
-    app.state.config, app.state.store = config, store
-    app.include_router(_ingest_router(config, ingest))  # kept on the UI port for compatibility
-    app.include_router(api_router)
-    app.include_router(ui_router)
+    app.state.config, app.state.store, app.state.auth = config, store, auth
+    app.include_router(_ingest_router(config, ingest, auth))  # kept on the UI port for compatibility
+    app.include_router(admin_router)
+    # Same read routes twice: /o/<org>/p/<project>/... (canonical) and bare legacy paths, which
+    # redirect into a project (local mode) or resolve it from a read token / ?org=&project=.
+    for prefix in ("/o/{org}/p/{project}", ""):
+        app.include_router(api_router, prefix=prefix)
+    for prefix in ("/o/{org}/p/{project}", ""):
+        app.include_router(ui_router, prefix=prefix)
     app.mount("/static", ui_static, name="static")
+
+    @app.exception_handler(AuthRequired)
+    async def _auth_required(request: Request, _: AuthRequired):
+        if "/api" in request.url.path or request.method != "GET":
+            return JSONResponse({"detail": "authentication required"}, status_code=401)
+        nxt = request.url.path + (f"?{request.url.query}" if request.url.query else "")
+        return RedirectResponse("/login?" + urlencode({"next": nxt}), status_code=303)
+
+    @app.exception_handler(Redirect)
+    async def _redirect(_: Request, r: Redirect):
+        return RedirectResponse(r.url, status_code=r.status)
+
+    @app.middleware("http")
+    async def _nonce_cookie(request: Request, call_next):
+        # Anonymous visitors get a random nonce that binds their CSRF token (login form, local mode).
+        p = request.url.path
+        need = (request.method == "GET" and SESSION_COOKIE not in request.cookies and NONCE_COOKIE not in request.cookies
+                and not p.startswith(("/static", "/healthz", "/v1")) and "/api" not in p)
+        if need:
+            request.state.nonce = secrets.token_hex(16)
+        resp = await call_next(request)
+        if need:
+            resp.set_cookie(NONCE_COOKIE, request.state.nonce, httponly=True, samesite="lax", secure=config.cookie_secure)
+        return resp
 
     @app.get("/healthz")
     def healthz() -> dict[str, str | int]:

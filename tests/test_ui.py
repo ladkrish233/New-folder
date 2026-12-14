@@ -38,7 +38,7 @@ ATTRS = json.dumps({"exception.type": "ValueError", "exception.message": "boom",
 @pytest.fixture
 def client(tmp_path):
     store = Store(tmp_path / "t.db")
-    store.upsert_spans([
+    store.upsert_spans(1, [
         span(1, 1, name="root1", semantic_kind="agent"),
         span(1, 2, parent=1, name="llm call", model="gpt-x", tokens_in=11, tokens_out=22,
              cost=0.5, content=CONTENT, semantic_kind="llm"),
@@ -92,7 +92,7 @@ def test_span_fragment_has_no_page_chrome(client):
 def test_trace_page_has_side_panel(client):
     html = client.get(f"/traces/{tid(1).hex()}").text
     assert 'id="panel"' in html and 'id="handle"' in html and 'role="separator"' in html
-    assert f'data-fragment="/traces/{tid(1).hex()}/spans/{sid(2).hex()}/fragment"' in html
+    assert f'data-fragment="/o/local/p/default/traces/{tid(1).hex()}/spans/{sid(2).hex()}/fragment"' in html
 
 
 TRAJ = json.dumps({"system": "sys prompt", "input": "what is x?", "output": "x is 1"})
@@ -102,7 +102,7 @@ TOOLC = json.dumps({"tool_arguments": json.dumps({"q": "find"}), "tool_result": 
 @pytest.fixture
 def traj_client(tmp_path):
     store = Store(tmp_path / "t.db")
-    store.upsert_spans([
+    store.upsert_spans(1, [
         span(7, 1, name="agent run", semantic_kind="agent"),
         span(7, 2, parent=1, name="chat", semantic_kind="llm", model="m1", tokens_in=5,
              tokens_out=6, content=TRAJ),
@@ -124,7 +124,7 @@ def test_trace_page_is_one_plain_span_tree(traj_client):
     assert "what is x?" not in html  # message content stays behind the side panel
     assert html.count('data-error="true"') == 1 and 'class="box err" data-n="3"' in html  # red +N: a child errored
     assert html.count('class="pill llm"') == 2 and "&sum; &#8599;12 &#8601;14" in html  # parent sums descendants
-    assert f'data-fragment="/traces/{tid(7).hex()}/spans/{sid(3).hex()}/fragment"' in html
+    assert f'data-fragment="/o/local/p/default/traces/{tid(7).hex()}/spans/{sid(3).hex()}/fragment"' in html
     assert f'data-parent="{sid(1).hex()}"' in html and 'aria-expanded="true"' in html
 
 
@@ -145,7 +145,7 @@ def test_span_detail_header_pills_tabs_and_facts(client):
 @pytest.fixture
 def session_client(tmp_path):
     store = Store(tmp_path / "s.db")
-    store.upsert_spans([
+    store.upsert_spans(1, [
         span(1, 1, name="agent run", semantic_kind="agent", session_id="conv-1"),
         span(1, 2, parent=1, name="chat a", semantic_kind="llm", session_id="conv-1"),
         span(2, 3, name="agent run", semantic_kind="agent", session_id="conv-1"),
@@ -186,7 +186,7 @@ def test_session_embed_of_a_conversation_without_traces_waits_for_them(session_c
 
 def test_noise_spans_are_absent_and_kept_children_promoted_unless_show_all(tmp_path):
     store = Store(tmp_path / "n.db")
-    store.upsert_spans([
+    store.upsert_spans(1, [
         span(1, 1, name="invoke_agent", semantic_kind="agent", session_id="c"),
         span(1, 2, parent=1, name="MCP send tools/list", session_id="c"),
         span(1, 3, parent=2, name="chat x", semantic_kind="llm", session_id="c"),
@@ -208,7 +208,7 @@ def test_noise_spans_are_absent_and_kept_children_promoted_unless_show_all(tmp_p
 
 def test_tool_rows_read_as_the_tool_name_with_a_tool_pill(tmp_path):
     store = Store(tmp_path / "tl.db")
-    store.upsert_spans([
+    store.upsert_spans(1, [
         span(1, 1, name="invoke_agent Test", semantic_kind="agent", operation_name="invoke_agent"),
         span(1, 2, parent=1, name="execute_tool list_reminders", semantic_kind="tool", operation_name="execute_tool")])
     c = TestClient(create_app(Config(db_path=str(tmp_path / "tl.db")), store=store))
@@ -223,7 +223,7 @@ def test_tool_panel_shows_name_args_result_error_and_pairs_from_the_conversation
         {"role": "assistant", "parts": [{"type": "tool_call", "id": "c9", "name": "list_checkins", "arguments": '{"user": "k"}'}]},
         {"role": "user", "parts": [{"type": "tool_call_response", "id": "c9", "name": "list_checkins", "result": '{"items": [1, 2]}'}]}])
     store = Store(tmp_path / "tp.db")
-    store.upsert_spans([
+    store.upsert_spans(1, [
         span(1, 1, name="invoke_agent Test", semantic_kind="agent", operation_name="invoke_agent",
              content=json.dumps({"all_messages": msgs})),
         span(1, 2, parent=1, name="execute_tool list_checkins", semantic_kind="tool", operation_name="execute_tool", error=True,
@@ -257,7 +257,7 @@ AGENT_CONTENT = json.dumps({
 @pytest.fixture
 def agent_client(tmp_path):
     store = Store(tmp_path / "a.db")
-    store.upsert_spans([
+    store.upsert_spans(1, [
         span(9, 1, name="invoke_agent agent", semantic_kind="agent", operation_name="invoke_agent",
              attributes=AGENT_ATTRS, content=AGENT_CONTENT, service_name="demo-agent", scope_name="pydantic-ai"),
         span(9, 2, parent=1, name="chat m", semantic_kind="llm", model="m1", tokens_in=100, tokens_out=9, cost=0.01,

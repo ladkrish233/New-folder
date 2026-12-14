@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import argparse
 import os
+import sys
 import webbrowser
 from collections.abc import Sequence
 
@@ -16,17 +17,55 @@ def _status() -> tuple[bool, dict | None]:
     return pid is not None, ({**state, "pid": pid} if state and pid is not None else state)
 
 
+def _tenancy(cmd: str, args) -> int:
+    from traceviewer import admin_cli
+    from traceviewer.tenancy import Conflict
+
+    db = os.environ.get("DB_PATH") or str(_viewer._dir() / "traces.db")  # same default as `serve`
+    try:
+        if cmd == "admin":
+            print(admin_cli.admin_create(db, args.email, args.org))
+        elif cmd == "project":
+            print(admin_cli.project_create(db, args.org, args.name))
+        else:
+            print(admin_cli.token_create(db, args.project, args.read, args.name))
+    except Conflict as e:
+        print(f"error: {e}", file=sys.stderr)
+        return 1
+    return 0
+
+
 def main(argv: Sequence[str] | None = None) -> int:
     p = argparse.ArgumentParser(prog="openlogfire")
     sub = p.add_subparsers(dest="command", required=True)
-    sub.add_parser("serve", help="run the viewer in the foreground (like `traceviewer serve`)")
+    sv = sub.add_parser("serve", help="run the viewer in the foreground (like `traceviewer serve`)")
+    sv.add_argument("--auth", action="store_true", help="server mode: login, organizations, projects, tokens (= OPENLOGFIRE_AUTH=1)")
+    ad = sub.add_parser("admin", help="server mode accounts").add_subparsers(dest="sub", required=True)
+    ac = ad.add_parser("create", help="create a user and a first organization (password prompt, or OPENLOGFIRE_ADMIN_PASSWORD)")
+    ac.add_argument("--email", required=True)
+    ac.add_argument("--org", help="organization name (default: the email's local part)")
+    pj = sub.add_parser("project", help="projects").add_subparsers(dest="sub", required=True)
+    pc = pj.add_parser("create", help="create a project in an organization")
+    pc.add_argument("name")
+    pc.add_argument("--org", default="local", help="organization slug (default: local)")
+    tk = sub.add_parser("token", help="API tokens").add_subparsers(dest="sub", required=True)
+    tc = tk.add_parser("create", help="print a new write (default) or read token")
+    tc.add_argument("--project", required=True, help="<org-slug>/<project-slug>")
+    tc.add_argument("--read", action="store_true", help="read token instead of write token")
+    tc.add_argument("--name", default="", help="label shown in the token list")
     sub.add_parser("status", help="show the background viewer")
     sub.add_parser("stop", help="stop the background viewer (the database is kept)")
     sub.add_parser("open", help="open the background viewer in a browser")
-    cmd = p.parse_args(argv).command
+    args = p.parse_args(argv)
+    cmd = args.command
+    if cmd in ("admin", "project", "token"):
+        return _tenancy(cmd, args)
 
     if cmd == "serve":
         from traceviewer.__main__ import main as serve
+
+        if args.auth:
+            os.environ["OPENLOGFIRE_AUTH"] = "1"
 
         # local-friendly defaults; any variable you set still wins
         os.environ.setdefault("OTLP_LISTEN_ADDR", "127.0.0.1:4318")

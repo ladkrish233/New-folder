@@ -53,7 +53,7 @@ def _ingest(tmp_path, *reqs):
     db = str(tmp_path / "t.db")
     ing = Ingestor(db, 10)
     for r in reqs:
-        ing.submit(r)
+        ing.submit(r, 1)
     ing.flush()
     ing.stop()
     return Store(db)
@@ -61,7 +61,7 @@ def _ingest(tmp_path, *reqs):
 
 def test_kinds_promoted_fields_tokens_and_content(tmp_path):
     st = _ingest(tmp_path, _req(S_ROOT, S_CHAT1, S_TOOL, S_CHAT2))
-    by = {s.span_id: s for s in st.get_trace(TID)}
+    by = {s.span_id: s for s in st.get_trace(1, TID)}
     assert [by[i].semantic_kind for i in (ROOT, CHAT1, TOOL, CHAT2)] == ["agent", "llm", "tool", "llm"]
     assert by[CHAT1].model == "gpt-4o-mini" and by[CHAT1].operation_name == "chat"
     assert (by[CHAT1].tokens_in, by[CHAT1].tokens_out) == (100, 20)
@@ -70,29 +70,29 @@ def test_kinds_promoted_fields_tokens_and_content(tmp_path):
     assert by[ROOT].tokens_in is None
     assert "gen_ai.aggregated_usage.input_tokens" in by[ROOT].attributes
     assert "gen_ai.input.messages" not in by[CHAT1].attributes
-    content = json.loads(st.get_span_content(TID, TOOL))
+    content = json.loads(st.get_span_content(1, TID, TOOL))
     assert json.loads(content["tool_arguments"]) == {"q": 1} and content["tool_result"] == "42"
-    assert "audio.blob" not in by[TOOL].attributes and "audio" not in st.get_span_content(TID, TOOL)
-    root = json.loads(st.get_span_content(TID, ROOT))
+    assert "audio.blob" not in by[TOOL].attributes and "audio" not in st.get_span_content(1, TID, TOOL)
+    root = json.loads(st.get_span_content(1, TID, ROOT))
     assert root["output"] == "bye" and "hi" in root["input"]
-    (t,) = st.list_traces()
+    (t,) = st.list_traces(1)
     assert (t.tokens_in, t.tokens_out) == (300, 50)
 
 
 def test_session_outer_conversation_id_wins_for_whole_trace(tmp_path):
     st = _ingest(tmp_path, _req(S_ROOT, S_CHAT1, S_TOOL, S_CHAT2))
-    assert {s.session_id for s in st.get_trace(TID)} == {"outer"}
+    assert {s.session_id for s in st.get_trace(1, TID)} == {"outer"}
 
 
 def test_session_falls_back_to_session_id_and_none(tmp_path):
     a = (ROOT, b"", "agent run", 1, {"session.id": "s1"})
     st = _ingest(tmp_path, _req(a, S_CHAT2))
-    assert {s.session_id for s in st.get_trace(TID)} == {"s1"}
+    assert {s.session_id for s in st.get_trace(1, TID)} == {"s1"}
 
 
 def test_session_none_when_absent(tmp_path):
     st = _ingest(tmp_path, _req(S_TOOL))
-    assert st.get_trace(TID)[0].session_id is None
+    assert st.get_trace(1, TID)[0].session_id is None
 
 def test_kind_precedence_vendor_then_name(tmp_path):
     st = _ingest(tmp_path, _req(
@@ -101,17 +101,17 @@ def test_kind_precedence_vendor_then_name(tmp_path):
         (TOOL, ROOT, "vector embedding call", 3, {}),
         (CHAT2, ROOT, "whatever", 4, {"gen_ai.operation.name": "embeddings",
                                        "openinference.span.kind": "LLM"})))
-    by = {s.span_id: s.semantic_kind for s in st.get_trace(TID)}
+    by = {s.span_id: s.semantic_kind for s in st.get_trace(1, TID)}
     assert by == {ROOT: "retriever", CHAT1: "tool", TOOL: "embedding", CHAT2: "embedding"}
 
 
 def test_session_resolved_across_requests(tmp_path):
     st = _ingest(tmp_path, _req(S_CHAT2), _req(S_ROOT))  # child first, root later
-    assert {s.session_id for s in st.get_trace(TID)} == {"outer"}
+    assert {s.session_id for s in st.get_trace(1, TID)} == {"outer"}
 
 
 def test_pydantic_ai_all_messages_moves_to_content(tmp_path):
     root = (ROOT, b"", "invoke_agent bot", 1, {"gen_ai.operation.name": "invoke_agent", "pydantic_ai.all_messages": MSGS})
     st = _ingest(tmp_path, _req(root))
-    assert "all_messages" not in st.get_trace(TID)[0].attributes
-    assert json.loads(json.loads(st.get_span_content(TID, ROOT))["all_messages"]) == json.loads(MSGS)
+    assert "all_messages" not in st.get_trace(1, TID)[0].attributes
+    assert json.loads(json.loads(st.get_span_content(1, TID, ROOT))["all_messages"]) == json.loads(MSGS)

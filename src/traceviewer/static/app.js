@@ -165,3 +165,17 @@
   }
   if (tree().hasAttribute("data-poll")) setInterval(function () { if (live && !document.hidden) refresh(); }, 3000);
 })();
+/* tenancy: copy buttons, confirm-before-submit forms, hide the first-run help once rows exist */
+(function () {
+  document.addEventListener("click", function (e) {
+    var b = e.target.closest("button[data-copy-target]"); if (!b) return;
+    var el = document.getElementById(b.dataset.copyTarget); if (!el) return;
+    try { navigator.clipboard.writeText(el.textContent); b.textContent = "Copied"; setTimeout(function () { b.textContent = "Copy"; }, 1500); } catch (x) {}
+  });
+  document.addEventListener("submit", function (e) {
+    var m = e.target.getAttribute && e.target.getAttribute("data-confirm");
+    if (m && !window.confirm(m)) e.preventDefault();
+  });
+  var fr = document.getElementById("firstrun");
+  if (fr) setInterval(function () { if (document.querySelector("#tree .row")) fr.hidden = true; }, 3000);
+})();

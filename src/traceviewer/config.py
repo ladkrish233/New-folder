@@ -30,6 +30,10 @@ def _optional_int(env: Mapping[str, str], key: str) -> int | None:
     return int(raw)
 
 
+def _flag(env: Mapping[str, str], key: str) -> bool:
+    return env.get(key, "").strip().lower() in ("1", "true", "yes", "on")
+
+
 def _default_db_path() -> str:
     data_dir = Path(DEFAULT_DB_PATH).parent
     if data_dir.is_dir():
@@ -47,6 +51,9 @@ class Config:
     max_request_bytes: int = DEFAULT_MAX_REQUEST_BYTES
     ingest_queue_size: int = DEFAULT_INGEST_QUEUE_SIZE
     embed_origins: tuple[str, ...] = ()
+    auth: bool = False  # OPENLOGFIRE_AUTH=1: server mode (login, tokens, org/project scoping)
+    cookie_secure: bool = False  # OPENLOGFIRE_COOKIE_SECURE=1: Secure flag on cookies (set behind HTTPS)
+    secret_key: str = ""  # OPENLOGFIRE_SECRET_KEY; empty = generated once into <data dir>/secret.key
 
     @property
     def otlp_host(self) -> str:
@@ -78,4 +85,7 @@ def load_config(env: Mapping[str, str] | None = None) -> Config:
         max_request_bytes=_optional_int(env, "MAX_REQUEST_BYTES") or DEFAULT_MAX_REQUEST_BYTES,
         ingest_queue_size=_optional_int(env, "INGEST_QUEUE_SIZE") or DEFAULT_INGEST_QUEUE_SIZE,
         embed_origins=tuple(env.get("EMBED_ORIGINS", "").replace(",", " ").split()),
+        auth=_flag(env, "OPENLOGFIRE_AUTH"),
+        cookie_secure=_flag(env, "OPENLOGFIRE_COOKIE_SECURE"),
+        secret_key=env.get("OPENLOGFIRE_SECRET_KEY", ""),
     )

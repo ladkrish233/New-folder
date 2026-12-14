@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import re
 import zlib
 from dataclasses import replace
 from datetime import datetime, timezone
@@ -15,11 +16,35 @@ from fastapi.templating import Jinja2Templates
 
 from .agentrun import _val, conversation, flat_record, is_agent_span, is_noise, pair_tool_call, service_stats, usage
 from .api import _hex, get_store
+from .auth import Scope, current_user, get_auth, ui_scope
 from .models import TraceFilter
 from .store import Store
 
 HERE = Path(__file__).parent
-templates = Jinja2Templates(directory=HERE / "templates")
+def _nav(request: Request) -> dict:
+    """Template globals on every page: tenancy breadcrumb/switchers, CSRF token, link base."""
+    a = get_auth(request)
+    st = request.state
+    scope, org = getattr(st, "scope", None), getattr(st, "org", None)
+    user = current_user(request) if not a.local else None
+    nav = {"auth_local": a.local, "user": user, "csrf": a.csrf_token(request), "base": scope.base if scope else "",
+           "tq": scope.tq if scope else "", "scope": scope, "org": org or scope, "orgs": [], "projects": []}
+    if scope and scope.token:  # read-token (embed) view: no switchers, no way out of the project
+        return nav
+    try:
+        if a.local:
+            nav["orgs"] = [{"slug": "local", "name": "local"}]
+        elif user:
+            nav["orgs"] = [dict(o) for o in a.accounts.orgs_for_user(user["id"])]
+        oid = (scope or org).org_id if (scope or org) else None
+        if oid and (a.local or user):
+            nav["projects"] = [dict(p) for p in a.accounts.projects(oid)]
+    except Exception:  # navigation must never break a page
+        pass
+    return nav
+
+
+templates = Jinja2Templates(directory=HERE / "templates", context_processors=[_nav])
 static = StaticFiles(directory=HERE / "static")
 router = APIRouter()
 
@@ -74,18 +99,29 @@ def _theme(theme: str) -> str:
 
 
 @router.get("/", response_class=HTMLResponse)
-def trace_list(request: Request, theme: str = "", all: int = 0, store: Store = Depends(get_store)):
+def trace_list(request: Request, theme: str = "", all: int = 0, store: Store = Depends(get_store),
+               scope: Scope = Depends(ui_scope)):
     """Live view: newest agent traces (all=1: every trace), oldest first, each collapsed to its root row."""
-    recent = list(reversed(store.list_traces(TraceFilter(agent_only=not all))[:LIVE_TRACES]))
-    groups = [_group(*_rows(spans, bool(all)), spans) for spans in (store.get_trace(t.trace_id) for t in recent)]
-    return templates.TemplateResponse(request, "live.html", {
+    recent = list(reversed(store.list_traces(scope.project_id, TraceFilter(agent_only=not all))[:LIVE_TRACES]))
+    groups = [_group(*_rows(spans, bool(all)), spans) for spans in (store.get_trace(scope.project_id, t.trace_id) for t in recent)]
+    first_run = not groups and not store.list_traces(scope.project_id)
+    flash = None
+    if first_run:
+        m = re.fullmatch(r"token~([A-Za-z0-9_\-]{10,120})", request.cookies.get("olf_flash", ""))
+        flash = m.group(1) if m else None
+    resp = templates.TemplateResponse(request, "live.html", {
         "groups": groups, "services": _services(groups), "theme": _theme(theme), "embed": False, "range": "3600", "poll": True,
-        "title": "Live", "expand": False})
+        "title": "Live", "expand": False, "first_run": first_run, "flash_token": flash,
+        "endpoint": f"{request.url.scheme}://{request.url.hostname}:{get_auth(request).config.otlp_port}"})
+    if flash:
+        resp.delete_cookie("olf_flash", path="/")
+    return resp
 
 
 @router.get("/traces/{trace_id}", response_class=HTMLResponse)
-def trace_detail(request: Request, trace_id: str, theme: str = "", all: int = 0, store: Store = Depends(get_store)):
-    spans = store.get_trace(_hex(trace_id))
+def trace_detail(request: Request, trace_id: str, theme: str = "", all: int = 0, store: Store = Depends(get_store),
+                 scope: Scope = Depends(ui_scope)):
+    spans = store.get_trace(scope.project_id, _hex(trace_id))
     if not spans:
         raise HTTPException(404, "trace not found")
     rows, total = _rows(spans, bool(all))
@@ -97,11 +133,11 @@ def trace_detail(request: Request, trace_id: str, theme: str = "", all: int = 0,
 
 @router.get("/sessions/{session_id}/embed", response_class=HTMLResponse)
 def session_embed(request: Request, session_id: str, theme: str = "", all: int = 0,
-                  store: Store = Depends(get_store)):
+                  store: Store = Depends(get_store), scope: Scope = Depends(ui_scope)):
     """Trajectory of every trace of one session, for an iframe: no chrome, polled by the page."""
     groups: list[dict] = []
-    for t in store.get_session(session_id):  # start order, so traces read oldest first
-        spans = store.get_trace(t.trace_id)
+    for t in store.get_session(scope.project_id, session_id):  # start order, so traces read oldest first
+        spans = store.get_trace(scope.project_id, t.trace_id)
         if all or any(map(is_agent_span, spans)):
             rows, total = _rows(spans, bool(all))
             groups.append(_group(rows, total, spans))
@@ -245,13 +281,14 @@ def _args(attrs: dict) -> dict:
     return {k: v for k, v in attrs.items() if not k.startswith(_RESERVED)}
 
 
-def _span_ctx(trace_id: str, span_id: str, store: Store, standalone: bool = False) -> dict:
+def _span_ctx(trace_id: str, span_id: str, store: Store, scope: Scope, standalone: bool = False) -> dict:
     sid = _hex(span_id)
     tid = _hex(trace_id)
-    span = next((s for s in store.get_trace(tid) if s.span_id == sid), None)
+    pid = scope.project_id
+    span = next((s for s in store.get_trace(pid, tid) if s.span_id == sid), None)
     if span is None:
         raise HTTPException(404, "span not found")
-    raw = store.get_span_content(tid, sid)  # fetched only for this span
+    raw = store.get_span_content(pid, tid, sid)  # fetched only for this span
     attrs = _loads(span.attributes)
     attrs = attrs if isinstance(attrs, dict) else {}
     content = _loads(raw)
@@ -263,31 +300,31 @@ def _span_ctx(trace_id: str, span_id: str, store: Store, standalone: bool = Fals
     ctx = {
         "trace_id": trace_id, "span": span, "content": content, "attrs": attrs, "args": _args(attrs), "standalone": standalone,
         "exc": exc if any(exc.values()) else None, "dur_ns": _dur(span), "is_agent": is_agent,
-        "raw": flat_record(span, attrs, resource), "span_url": f"/traces/{trace_id}/spans/{span_id}",
+        "raw": flat_record(span, attrs, resource), "span_url": f"{scope.base}/traces/{trace_id}/spans/{span_id}", "scope": scope, "base": scope.base, "tq": scope.tq,
         "message": attrs.get("logfire.msg") or span.name}
-    stats = service_stats(store.service_spans(span.service_name))
+    stats = service_stats(store.service_spans(pid, span.service_name))
     ctx["stats"] = stats if stats["requests"] and (is_agent or is_agent_span(span)) else None
-    trace = store.get_trace(tid)
+    trace = store.get_trace(pid, tid)
     if is_agent:
         ctx.update(_agent_ctx(span, attrs, cj, trace))
     elif is_agent_span(span) and not is_noise(span, False) and (span.operation_name == "execute_tool" or span.semantic_kind == "tool"):
-        ctx["tool"] = _tool_ctx(span, attrs, content, trace, store)
+        ctx["tool"] = _tool_ctx(span, attrs, content, trace, store, pid)
     return ctx
 
 
-def _msg_sources(trace: list, store: Store) -> list:
+def _msg_sources(trace: list, store: Store, pid: int) -> list:
     """Message lists that may hold a tool call: agent all_messages first, then each chat span's input/output."""
     out = []
     for s in sorted(trace, key=lambda s: s.operation_name != "invoke_agent"):
         if s.operation_name not in ("invoke_agent", "chat") and s.semantic_kind not in ("agent", "llm"):
             continue
-        c = _loads(store.get_span_content(s.trace_id, s.span_id)) or {}
+        c = _loads(store.get_span_content(pid, s.trace_id, s.span_id)) or {}
         a = _loads(s.attributes) or {}
         out += [m for m in (c.get("all_messages", a.get("pydantic_ai.all_messages")), c.get("input"), c.get("output")) if m]
     return out
 
 
-def _tool_ctx(span, attrs: dict, content: dict, trace: list, store: Store) -> dict:
+def _tool_ctx(span, attrs: dict, content: dict, trace: list, store: Store, pid: int) -> dict:
     """Tool panel: own arguments/result, else paired from the conversation by call id, else by name + order."""
     tc = (content.get("tool_calls") or [{}])[0] if isinstance(content, dict) else {}
     args, result = tc.get("args"), _val(tc.get("result"))
@@ -296,7 +333,7 @@ def _tool_ctx(span, attrs: dict, content: dict, trace: list, store: Store) -> di
         call_id = attrs.get("gen_ai.tool.call.id")
         mine = [t for t in trace if t.semantic_kind == "tool" or t.operation_name == "execute_tool"]
         nth = sum(1 for t in mine if t.start_ns <= span.start_ns and t.span_id != span.span_id and _label(t) == _label(span)) if not call_id else 0
-        for src in _msg_sources(trace, store):
+        for src in _msg_sources(trace, store, pid):
             p = pair_tool_call(src, call_id, name, nth)
             if p:
                 args = p["args"] if args is None else args
@@ -349,10 +386,12 @@ def _agent_ctx(span, attrs: dict, raw: dict, trace: list) -> dict:
 
 
 @router.get("/traces/{trace_id}/spans/{span_id}", response_class=HTMLResponse)
-def span_detail(request: Request, trace_id: str, span_id: str, store: Store = Depends(get_store)):
-    return templates.TemplateResponse(request, "span.html", _span_ctx(trace_id, span_id, store, True))
+def span_detail(request: Request, trace_id: str, span_id: str, store: Store = Depends(get_store),
+                scope: Scope = Depends(ui_scope)):
+    return templates.TemplateResponse(request, "span.html", _span_ctx(trace_id, span_id, store, scope, True))
 
 
 @router.get("/traces/{trace_id}/spans/{span_id}/fragment", response_class=HTMLResponse)
-def span_fragment(request: Request, trace_id: str, span_id: str, store: Store = Depends(get_store)):
-    return templates.TemplateResponse(request, "span_fragment.html", _span_ctx(trace_id, span_id, store))
+def span_fragment(request: Request, trace_id: str, span_id: str, store: Store = Depends(get_store),
+                  scope: Scope = Depends(ui_scope)):
+    return templates.TemplateResponse(request, "span_fragment.html", _span_ctx(trace_id, span_id, store, scope))

@@ -68,7 +68,7 @@ def test_serve_listens_on_otlp_and_ui_ports(tmp_path):
         server.should_exit()
         t.join(timeout=15)
     with Store(cfg.db_path) as st:
-        assert len(st.get_trace(T1)) == 1
+        assert len(st.get_trace(1, T1)) == 1
 
 
 # 2. retention loop
@@ -79,13 +79,13 @@ def test_cleanup_loop_off_without_limits(tmp_path):
 def test_cleanup_loop_deletes_old_spans(tmp_path):
     db = str(tmp_path / "c.db")
     with Store(db) as st:
-        st.upsert_spans([Span(trace_id=T1, span_id=S, received_at=0)])
+        st.upsert_spans(1, [Span(trace_id=T1, span_id=S, received_at=0)])
     stop = threading.Event()
     t = start_cleanup_loop(Config(db_path=db, retention_days=1), stop, interval=0.05)
     t.join(timeout=0.5)
     stop.set()
     with Store(db) as st:
-        assert st.get_trace(T1) == []
+        assert st.get_trace(1, T1) == []
 
 
 def test_cleanup_retries_when_locked(tmp_path, monkeypatch):
@@ -110,17 +110,17 @@ def test_cleanup_retries_when_locked(tmp_path, monkeypatch):
 # 3. span_content keyed by (trace_id, span_id)
 def test_same_span_id_in_two_traces_keeps_separate_content(tmp_path):
     with Store(tmp_path / "k.db") as st:
-        st.upsert_spans([Span(trace_id=T1, span_id=S, content="one"),
+        st.upsert_spans(1, [Span(trace_id=T1, span_id=S, content="one"),
                          Span(trace_id=T2, span_id=S, content="two")])
-        assert (st.get_span_content(T1, S), st.get_span_content(T2, S)) == ("one", "two")
+        assert (st.get_span_content(1, T1, S), st.get_span_content(1, T2, S)) == ("one", "two")
         st.cleanup(retention_days=0, now_ms=2**62)  # everything old: both go
-        assert st.get_span_content(T1, S) is None and st.get_span_content(T2, S) is None
+        assert st.get_span_content(1, T1, S) is None and st.get_span_content(1, T2, S) is None
 
 
 def test_api_and_ui_content_lookup_is_per_trace(tmp_path):
     db = str(tmp_path / "k.db")
     store = Store(db)
-    store.upsert_spans([Span(trace_id=T1, span_id=S, name="a", content='{"input":"one"}'),
+    store.upsert_spans(1, [Span(trace_id=T1, span_id=S, name="a", content='{"input":"one"}'),
                         Span(trace_id=T2, span_id=S, name="b", content='{"input":"two"}')])
     c = TestClient(create_app(Config(db_path=db), store=store))
     assert c.get(f"/api/traces/{T2.hex()}/spans/{S.hex()}/content").json()["content"] == '{"input":"two"}'
@@ -153,7 +153,7 @@ def test_odd_attribute_types_do_not_500(tmp_path):
         assert r.status_code == 200
         c.app.state.ingest.flush()
     with Store(db) as st:
-        (sp,) = st.get_trace(T1)
+        (sp,) = st.get_trace(1, T1)
         assert sp.tokens_in == 12 and sp.operation_name is None
 
 
@@ -188,9 +188,9 @@ def test_normalize_tolerates_junk_tokens():
 # 6. get_trace_summary
 def test_trace_summary_lookup(tmp_path):
     with Store(tmp_path / "t.db") as st:
-        st.upsert_spans([Span(trace_id=T1, span_id=S, name="r")])
-        assert st.get_trace_summary(T1).root_name == "r"
-        assert st.get_trace_summary(T2) is None
+        st.upsert_spans(1, [Span(trace_id=T1, span_id=S, name="r")])
+        assert st.get_trace_summary(1, T1).root_name == "r"
+        assert st.get_trace_summary(1, T2) is None
 
 
 def test_api_unknown_trace_is_404(tmp_path):
@@ -203,7 +203,7 @@ def test_trace_page_renders_unreachable_spans(tmp_path):
     db = str(tmp_path / "u.db")
     a, b, selfp = b"\x0a" * 8, b"\x0b" * 8, b"\x0c" * 8
     store = Store(db)
-    store.upsert_spans([
+    store.upsert_spans(1, [
         Span(trace_id=T1, span_id=a, parent_span_id=b, name="cycleA", start_ns=1, end_ns=2),
         Span(trace_id=T1, span_id=b, parent_span_id=a, name="cycleB", start_ns=2, end_ns=3),
         Span(trace_id=T1, span_id=selfp, parent_span_id=selfp, name="selfie", start_ns=3, end_ns=4),

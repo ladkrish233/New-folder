@@ -148,7 +148,7 @@ class Ingestor:
 
     def __init__(self, db_path: str, queue_size: int, normalize: Normalizer | None = None):
         self._db_path = db_path
-        self._q: queue.Queue[list[Span]] = queue.Queue(maxsize=queue_size)
+        self._q: queue.Queue[tuple[int, list[Span]]] = queue.Queue(maxsize=queue_size)
         self._normalize = normalize or normalize_span
         self._lock = threading.Lock()
         self._thread: threading.Thread | None = None
@@ -168,11 +168,11 @@ class Ingestor:
             while not (self._stop.is_set() and self._q.empty()):
                 self._run.wait()
                 try:
-                    batch = self._q.get(timeout=0.1)
+                    project_id, batch = self._q.get(timeout=0.1)
                 except queue.Empty:
                     continue
                 try:
-                    store.upsert_spans(self._with_sessions(store, batch))
+                    store.upsert_spans(project_id, self._with_sessions(store, project_id, batch))
                 except Exception:
                     logger.exception("ingest: dropped batch of %d spans", len(batch))
                 finally:
@@ -181,23 +181,27 @@ class Ingestor:
             store.close()
 
     @staticmethod
-    def _with_sessions(store: Store, batch: list[Span]) -> list[Span]:
+    def _with_sessions(store: Store, project_id: int, batch: list[Span]) -> list[Span]:
         # Session is trace-level but spans arrive across requests: merge in the spans
         # already stored for these traces, resolve, and re-write any whose id changed.
         # shortcut: re-reads each touched trace per batch, fine at v1 volumes.
         new = {(s.trace_id, s.span_id) for s in batch}
         old = [
             s for t in {s.trace_id for s in batch}
-            for s in store.get_trace(t) if (s.trace_id, s.span_id) not in new
+            for s in store.get_trace(project_id, t) if (s.trace_id, s.span_id) not in new
         ]
         return batch + [s for s in resolve_sessions(batch + old) if (s.trace_id, s.span_id) not in new]
 
-    def submit(self, req: ExportTraceServiceRequest) -> int:
-        """Enqueue; returns rejected-span count. Raises queue.Full on backpressure."""
+    @property
+    def db_path(self) -> str:
+        return self._db_path
+
+    def submit(self, req: ExportTraceServiceRequest, project_id: int) -> int:
+        """Enqueue for one project; returns rejected-span count. Raises queue.Full on backpressure."""
         spans, rejected = to_spans(req, time.time_ns() // 1_000_000, self._normalize)
         if spans:
             self._start()
-            self._q.put_nowait(spans)
+            self._q.put_nowait((project_id, spans))
         return rejected
 
     def flush(self) -> None:

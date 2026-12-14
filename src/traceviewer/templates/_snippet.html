@@ -1,0 +1,9 @@
+{# expects: token (string or placeholder), project_slug, endpoint #}
+<div class="snippet"><p class="muted">Install the client and point it at this project:</p>
+<div class="code"><pre id="code-py">pip install openlogfire
+
+import openlogfire
+openlogfire.configure({% if token %}token="{{ token }}", {% endif %}project="{{ project_slug }}")</pre><button type="button" class="copy" data-copy-target="code-py">Copy</button></div>
+<p class="muted">Or with environment variables:</p>
+<div class="code"><pre id="code-env">{% if token %}OPENLOGFIRE_TOKEN={{ token }}
+{% endif %}OTEL_EXPORTER_OTLP_ENDPOINT={{ endpoint }}</pre><button type="button" class="copy" data-copy-target="code-env">Copy</button></div></div>

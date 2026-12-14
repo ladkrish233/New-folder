@@ -1,0 +1,72 @@
+{% extends "base.html" %}{% block title %}Settings - {{ org.org_name }}{% endblock %}
+{% block body %}
+<div class="settings"><nav class="tabs side" aria-label="Settings">
+  {% set b = '/o/' ~ org.org_slug ~ '/settings/' %}
+  <a href="{{ b }}projects"{% if section == 'projects' %} aria-current="page"{% endif %}>Projects</a>
+  {% if not local %}{% if can_admin %}<a href="{{ b }}tokens"{% if section == 'tokens' %} aria-current="page"{% endif %}>Tokens</a>
+  <a href="{{ b }}members"{% if section == 'members' %} aria-current="page"{% endif %}>Members</a>{% endif %}
+  <a href="{{ b }}organization"{% if section == 'organization' %} aria-current="page"{% endif %}>Organization</a>{% endif %}
+</nav>
+<section class="pane">
+{% if error %}<p class="alert" role="alert">{{ error }}</p>{% endif %}
+
+{% if section == 'projects' %}
+<h1>Projects</h1>
+<table class="grid"><thead><tr><th>Name</th><th>Slug</th><th></th></tr></thead><tbody>
+{% for p in projects %}<tr><td><a href="/o/{{ org.org_slug }}/p/{{ p.slug }}/">{{ p.name }}</a></td><td class="mono">{{ p.slug }}</td>
+<td class="r">{% if can_admin %}<form method="post" action="{{ b }}projects/{{ p.slug }}/delete" class="inline" data-confirm="Delete project {{ p.name }} and all of its traces? This cannot be undone.">
+<input type="hidden" name="csrf" value="{{ csrf }}"><button class="danger" type="submit">Delete</button></form>{% endif %}</td></tr>
+{% else %}<tr><td colspan="3" class="muted">No projects yet.</td></tr>{% endfor %}</tbody></table>
+{% if can_admin %}<h2>New project</h2>
+<form method="post" action="{{ b }}projects" class="row-form"><input type="hidden" name="csrf" value="{{ csrf }}">
+<label>Name<input name="name" maxlength="100" required placeholder="my-agent"></label><button class="primary" type="submit">Create project</button></form>{% endif %}
+{% if local %}<p class="muted small">Local mode: no login. A project is also created automatically when a client sends the <code>X-OpenLogfire-Project</code> header.</p>{% endif %}
+
+{% elif section == 'tokens' %}
+<h1>Tokens</h1>
+{% if not project %}<p class="muted">Create a project first.</p>{% else %}
+<form method="get" class="row-form"><label>Project<select name="project" onchange="this.form.submit()">{% for p in projects %}<option value="{{ p.slug }}"{% if p.slug == project.slug %} selected{% endif %}>{{ p.name }}</option>{% endfor %}</select></label><noscript><button>Go</button></noscript></form>
+{% if flash and flash[0] == 'token' %}<div class="reveal" role="status"><b>Copy this token now. It is shown once and cannot be recovered.</b>
+<div class="code"><pre id="code-token">{{ flash[1] }}</pre><button type="button" class="copy" data-copy-target="code-token">Copy</button></div>
+{% with token=flash[1], project_slug=project.slug %}{% include "_snippet.html" %}{% endwith %}</div>{% endif %}
+<table class="grid"><thead><tr><th>Name</th><th>Kind</th><th>Token</th><th>Created</th><th>Last used</th><th></th></tr></thead><tbody>
+{% for t in tokens %}<tr{% if t.revoked_at %} class="revoked"{% endif %}><td>{{ t.name }}</td><td>{{ t.kind }}</td><td class="mono">{{ t.token_prefix }}...</td>
+<td>{{ (t.created_at * 1000000000)|when }}</td><td>{{ (t.last_used_at * 1000000000)|when if t.last_used_at else 'never' }}</td>
+<td class="r">{% if t.revoked_at %}<span class="muted">revoked</span>{% else %}<form method="post" action="{{ b }}tokens/{{ t.id }}/revoke" class="inline" data-confirm="Revoke this token? Clients using it will be rejected.">
+<input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="project" value="{{ project.slug }}"><button class="danger" type="submit">Revoke</button></form>{% endif %}</td></tr>
+{% else %}<tr><td colspan="6" class="muted">No tokens.</td></tr>{% endfor %}</tbody></table>
+<h2>New token</h2>
+<form method="post" action="{{ b }}tokens" class="row-form"><input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="project" value="{{ project.slug }}">
+<label>Name<input name="name" maxlength="100" placeholder="ci"></label>
+<label>Kind<select name="kind"><option value="write">write (ingest)</option><option value="read">read (API / embed)</option></select></label>
+<button class="primary" type="submit">Create token</button></form>{% endif %}
+
+{% elif section == 'members' %}
+<h1>Members</h1>
+{% if flash and flash[0] == 'invite' %}<div class="reveal" role="status"><b>Invite link (single use, expires in 3 days). Copy it now.</b>
+<div class="code"><pre id="code-invite">{{ request.base_url ~ 'invite/' ~ flash[1] }}</pre><button type="button" class="copy" data-copy-target="code-invite">Copy</button></div></div>{% endif %}
+<table class="grid"><thead><tr><th>Email</th><th>Role</th><th></th></tr></thead><tbody>
+{% for m in members %}<tr><td>{{ m.email }}</td><td>
+<form method="post" action="{{ b }}members/{{ m.id }}/role" class="inline"><input type="hidden" name="csrf" value="{{ csrf }}">
+<select name="role" onchange="this.form.submit()" aria-label="Role of {{ m.email }}">{% for r in roles %}<option{% if r == m.role %} selected{% endif %}>{{ r }}</option>{% endfor %}</select><noscript><button>Save</button></noscript></form></td>
+<td class="r"><form method="post" action="{{ b }}members/{{ m.id }}/remove" class="inline" data-confirm="Remove {{ m.email }} from this organization?">
+<input type="hidden" name="csrf" value="{{ csrf }}"><button class="danger" type="submit">Remove</button></form></td></tr>{% endfor %}</tbody></table>
+<h2>Add member</h2>
+<form method="post" action="{{ b }}members" class="row-form"><input type="hidden" name="csrf" value="{{ csrf }}">
+<label>Email<input type="email" name="email" required></label>
+<label>Role<select name="role">{% for r in roles %}{% if r != 'owner' or is_owner %}<option{% if r == 'member' %} selected{% endif %}>{{ r }}</option>{% endif %}{% endfor %}</select></label>
+<label>Temporary password<input type="text" name="password" autocomplete="off" placeholder="blank = invite link"></label>
+<button class="primary" type="submit">Add</button></form>
+<p class="muted small">An existing user is added directly. For a new email, set a temporary password (min 10 chars) or leave it blank to get a single-use invite link. There is no email sending.</p>
+
+{% elif section == 'organization' %}
+<h1>Organization</h1>
+<form method="post" action="{{ b }}organization" class="row-form"><input type="hidden" name="csrf" value="{{ csrf }}">
+<label>Name<input name="name" value="{{ org.org_name }}" required{% if not is_owner %} disabled{% endif %}></label>{% if is_owner %}<button class="primary" type="submit">Rename</button>{% endif %}</form>
+<p class="muted small">Slug: <code>{{ org.org_slug }}</code> (stays the same when renamed). Your role: {{ org.role }}.</p>
+{% if is_owner %}<h2>Delete organization</h2>
+<form method="post" action="{{ b }}organization/delete" class="row-form" data-confirm="Delete this organization, all of its projects and traces?">
+<input type="hidden" name="csrf" value="{{ csrf }}"><label>Type <code>{{ org.org_slug }}</code> to confirm<input name="confirm" autocomplete="off" required></label><button class="danger" type="submit">Delete organization</button></form>{% endif %}
+{% endif %}
+</section></div>
+{% endblock %}

@@ -17,8 +17,70 @@ from .models import SessionSummary, Span, TraceFilter, TraceSummary
 
 logger = logging.getLogger(__name__)
 
-_SCHEMA = """
-CREATE TABLE IF NOT EXISTS spans (
+SCHEMA_VERSION = 1  # PRAGMA user_version; bump + add a step in migrate() to change the schema
+DEFAULT_ORG_ID = DEFAULT_PROJECT_ID = 1  # the implicit organization `local` / project `default`
+
+_TENANCY = """
+CREATE TABLE IF NOT EXISTS organizations (
+    id INTEGER PRIMARY KEY,
+    name TEXT NOT NULL,
+    slug TEXT NOT NULL UNIQUE
+);
+CREATE TABLE IF NOT EXISTS users (
+    id INTEGER PRIMARY KEY,
+    email TEXT NOT NULL UNIQUE,
+    password_hash TEXT NOT NULL,
+    created_at INTEGER NOT NULL,
+    is_active INTEGER NOT NULL DEFAULT 1
+);
+CREATE TABLE IF NOT EXISTS memberships (
+    user_id INTEGER NOT NULL REFERENCES users(id),
+    org_id INTEGER NOT NULL REFERENCES organizations(id),
+    role TEXT NOT NULL CHECK (role IN ('owner', 'admin', 'member', 'viewer')),
+    PRIMARY KEY (user_id, org_id)
+) WITHOUT ROWID;
+CREATE TABLE IF NOT EXISTS projects (
+    id INTEGER PRIMARY KEY,
+    org_id INTEGER NOT NULL REFERENCES organizations(id),
+    name TEXT NOT NULL,
+    slug TEXT NOT NULL,
+    created_at INTEGER NOT NULL,
+    UNIQUE (org_id, slug)
+);
+CREATE TABLE IF NOT EXISTS tokens (
+    id INTEGER PRIMARY KEY,
+    project_id INTEGER NOT NULL REFERENCES projects(id),
+    kind TEXT NOT NULL CHECK (kind IN ('write', 'read')),
+    name TEXT NOT NULL,
+    token_prefix TEXT NOT NULL,
+    token_hash TEXT NOT NULL UNIQUE,
+    created_at INTEGER NOT NULL,
+    last_used_at INTEGER,
+    revoked_at INTEGER
+);
+CREATE TABLE IF NOT EXISTS sessions (
+    id TEXT PRIMARY KEY,
+    user_id INTEGER NOT NULL REFERENCES users(id),
+    expires_at INTEGER NOT NULL,
+    created_at INTEGER NOT NULL
+);
+CREATE TABLE IF NOT EXISTS invites (
+    id INTEGER PRIMARY KEY,
+    org_id INTEGER NOT NULL REFERENCES organizations(id),
+    email TEXT NOT NULL,
+    role TEXT NOT NULL,
+    token_hash TEXT NOT NULL UNIQUE,
+    created_at INTEGER NOT NULL,
+    expires_at INTEGER NOT NULL,
+    used_at INTEGER
+);
+CREATE INDEX IF NOT EXISTS idx_tokens_project ON tokens (project_id);
+CREATE INDEX IF NOT EXISTS idx_projects_org ON projects (org_id);
+"""
+
+_SPANS = """
+CREATE TABLE spans (
+    project_id INTEGER NOT NULL,
     trace_id BLOB NOT NULL,
     span_id BLOB NOT NULL,
     parent_span_id BLOB,
@@ -40,26 +102,31 @@ CREATE TABLE IF NOT EXISTS spans (
     attributes TEXT,
     resource TEXT,
     received_at INTEGER,
-    PRIMARY KEY (trace_id, span_id)
+    PRIMARY KEY (project_id, trace_id, span_id)
 ) WITHOUT ROWID;
 
-CREATE TABLE IF NOT EXISTS span_content (
+CREATE TABLE span_content (
+    project_id INTEGER NOT NULL,
     trace_id BLOB NOT NULL,
     span_id BLOB NOT NULL,
     content TEXT,
     content_bytes INTEGER,
-    PRIMARY KEY (trace_id, span_id)
+    PRIMARY KEY (project_id, trace_id, span_id)
 ) WITHOUT ROWID;
+"""
 
-CREATE INDEX IF NOT EXISTS idx_spans_trace_start ON spans (trace_id, start_ns);
-CREATE INDEX IF NOT EXISTS idx_spans_session ON spans (session_id, start_ns)
+_INDEXES_VIEWS = """
+CREATE INDEX IF NOT EXISTS idx_spans_trace_start ON spans (project_id, trace_id, start_ns);
+CREATE INDEX IF NOT EXISTS idx_spans_session ON spans (project_id, session_id, start_ns)
     WHERE session_id IS NOT NULL;
-CREATE INDEX IF NOT EXISTS idx_spans_start ON spans (start_ns);
-CREATE INDEX IF NOT EXISTS idx_spans_service ON spans (service_name, start_ns);
+CREATE INDEX IF NOT EXISTS idx_spans_start ON spans (project_id, start_ns);
+CREATE INDEX IF NOT EXISTS idx_spans_service ON spans (project_id, service_name, start_ns);
+CREATE INDEX IF NOT EXISTS idx_spans_received ON spans (received_at);
 
-CREATE VIEW IF NOT EXISTS trace_summary AS
+CREATE VIEW trace_summary AS
 WITH trace_agg AS (
     SELECT
+        project_id,
         trace_id,
         MIN(start_ns) AS start_ns,
         MAX(end_ns) AS end_ns,
@@ -69,25 +136,28 @@ WITH trace_agg AS (
         SUM(tokens_out) AS tokens_out,
         SUM(cost) AS cost
     FROM spans
-    GROUP BY trace_id
+    GROUP BY project_id, trace_id
 ),
 roots AS (
     SELECT
+        s.project_id,
         s.trace_id,
         s.name,
         s.service_name,
         s.session_id,
         s.semantic_kind,
         ROW_NUMBER() OVER (
-            PARTITION BY s.trace_id ORDER BY s.start_ns, s.span_id
+            PARTITION BY s.project_id, s.trace_id ORDER BY s.start_ns, s.span_id
         ) AS rn
     FROM spans s
     WHERE NOT EXISTS (
         SELECT 1 FROM spans p
-        WHERE p.trace_id = s.trace_id AND p.span_id = s.parent_span_id
+        WHERE p.project_id = s.project_id AND p.trace_id = s.trace_id
+          AND p.span_id = s.parent_span_id
     )
 )
 SELECT
+    a.project_id,
     a.trace_id,
     r.name AS root_name,
     r.service_name AS service_name,
@@ -102,10 +172,11 @@ SELECT
     a.tokens_out,
     a.cost
 FROM trace_agg a
-LEFT JOIN roots r ON r.trace_id = a.trace_id AND r.rn = 1;
+LEFT JOIN roots r ON r.project_id = a.project_id AND r.trace_id = a.trace_id AND r.rn = 1;
 
-CREATE VIEW IF NOT EXISTS session_summary AS
+CREATE VIEW session_summary AS
 SELECT
+    project_id,
     session_id,
     COUNT(DISTINCT trace_id) AS trace_count,
     COUNT(*) AS span_count,
@@ -114,8 +185,77 @@ SELECT
     COALESCE(SUM(CASE WHEN error THEN 1 ELSE 0 END), 0) AS error_count
 FROM spans
 WHERE session_id IS NOT NULL
-GROUP BY session_id;
+GROUP BY project_id, session_id;
 """
+
+_OLD_COLS = (
+    "trace_id, span_id, parent_span_id, name, kind, start_ns, end_ns, status, "
+    "service_name, scope_name, session_id, semantic_kind, operation_name, model, "
+    "tokens_in, tokens_out, cost, error, attributes, resource, received_at"
+)
+
+
+def _run(conn: sqlite3.Connection, script: str) -> None:
+    """Execute a multi-statement script statement by statement (executescript would COMMIT)."""
+    buf = ""
+    for line in script.splitlines(keepends=True):
+        buf += line
+        if sqlite3.complete_statement(buf):
+            conn.execute(buf)
+            buf = ""
+
+
+def _has_col(conn: sqlite3.Connection, table: str, col: str) -> bool:
+    return any(r[1] == col for r in conn.execute(f"PRAGMA table_info({table})"))
+
+
+def migrate(conn: sqlite3.Connection) -> None:
+    """Bring any database (new, 0.1 or 0.2.x) to SCHEMA_VERSION in one transaction, keeping spans.
+
+    Existing spans land in organization `local` / project `default`. BEGIN IMMEDIATE + a version
+    re-check inside makes concurrent first opens (viewer + ingest writer) safe.
+    """
+    if conn.execute("PRAGMA user_version").fetchone()[0] >= SCHEMA_VERSION:
+        return
+    conn.execute("BEGIN IMMEDIATE")
+    try:
+        if conn.execute("PRAGMA user_version").fetchone()[0] >= SCHEMA_VERSION:
+            conn.execute("COMMIT")
+            return
+        _run(conn, "DROP VIEW IF EXISTS trace_summary;\nDROP VIEW IF EXISTS session_summary;\n")
+        if _has_col(conn, "span_content", "span_id") and not _has_col(conn, "span_content", "trace_id"):
+            # shortcut: pre-0.1 span_id-only table cannot be re-keyed (no trace_id); content is dropped
+            conn.execute("DROP TABLE span_content")
+        _run(conn, _TENANCY)
+        now = int(time.time())
+        conn.execute("INSERT OR IGNORE INTO organizations (id, name, slug) VALUES (?, 'local', 'local')",
+                     (DEFAULT_ORG_ID,))
+        conn.execute("INSERT OR IGNORE INTO projects (id, org_id, name, slug, created_at) "
+                     "VALUES (?, ?, 'default', 'default', ?)", (DEFAULT_PROJECT_ID, DEFAULT_ORG_ID, now))
+        old_spans = _has_col(conn, "spans", "trace_id") and not _has_col(conn, "spans", "project_id")
+        old_content = _has_col(conn, "span_content", "trace_id") and not _has_col(conn, "span_content", "project_id")
+        if old_spans:
+            conn.execute("ALTER TABLE spans RENAME TO spans_old")
+        if old_content:
+            conn.execute("ALTER TABLE span_content RENAME TO span_content_old")
+        if old_spans or old_content or not _has_col(conn, "spans", "project_id"):
+            _run(conn, _SPANS)
+        if old_spans:
+            conn.execute(f"INSERT INTO spans (project_id, {_OLD_COLS}) "
+                         f"SELECT ?, {_OLD_COLS} FROM spans_old", (DEFAULT_PROJECT_ID,))
+            conn.execute("DROP TABLE spans_old")
+        if old_content:
+            conn.execute("INSERT INTO span_content (project_id, trace_id, span_id, content, content_bytes) "
+                         "SELECT ?, trace_id, span_id, content, content_bytes FROM span_content_old",
+                         (DEFAULT_PROJECT_ID,))
+            conn.execute("DROP TABLE span_content_old")
+        _run(conn, _INDEXES_VIEWS)
+        conn.execute(f"PRAGMA user_version = {SCHEMA_VERSION}")
+    except Exception:
+        conn.execute("ROLLBACK")
+        raise
+    conn.execute("COMMIT")
+
 
 _SPAN_COLUMNS = (
     "trace_id, span_id, parent_span_id, name, kind, start_ns, end_ns, status, "
@@ -124,9 +264,9 @@ _SPAN_COLUMNS = (
 )
 
 _UPSERT_SPAN = f"""
-INSERT INTO spans ({_SPAN_COLUMNS})
-VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-ON CONFLICT(trace_id, span_id) DO UPDATE SET
+INSERT INTO spans (project_id, {_SPAN_COLUMNS})
+VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+ON CONFLICT(project_id, trace_id, span_id) DO UPDATE SET
     parent_span_id = excluded.parent_span_id,
     name = excluded.name,
     kind = excluded.kind,
@@ -149,9 +289,9 @@ ON CONFLICT(trace_id, span_id) DO UPDATE SET
 """
 
 _UPSERT_CONTENT = """
-INSERT INTO span_content (trace_id, span_id, content, content_bytes)
-VALUES (?, ?, ?, ?)
-ON CONFLICT(trace_id, span_id) DO UPDATE SET
+INSERT INTO span_content (project_id, trace_id, span_id, content, content_bytes)
+VALUES (?, ?, ?, ?, ?)
+ON CONFLICT(project_id, trace_id, span_id) DO UPDATE SET
     content = excluded.content,
     content_bytes = excluded.content_bytes
 """
@@ -251,11 +391,7 @@ class Store:
     def __init__(self, db_path: str | Path):
         self.db_path = str(db_path)
         self._conn = self._connect()
-        cols = [r["name"] for r in self._conn.execute("PRAGMA table_info(span_content)")]
-        if cols and "trace_id" not in cols:
-            # shortcut: pre-0.1 span_id-only table cannot be re-keyed (no trace_id); content is dropped
-            self._conn.execute("DROP TABLE span_content")
-        self._conn.executescript(_SCHEMA)
+        migrate(self._conn)
 
     def _connect(self) -> sqlite3.Connection:
         parent = Path(self.db_path).parent
@@ -269,6 +405,10 @@ class Store:
         conn.execute("PRAGMA busy_timeout=5000")
         return conn
 
+    @property
+    def conn(self) -> sqlite3.Connection:
+        return self._conn
+
     def journal_mode(self) -> str:
         return self._conn.execute("PRAGMA journal_mode").fetchone()[0]
 
@@ -281,12 +421,13 @@ class Store:
     def __exit__(self, *exc) -> None:
         self.close()
 
-    def upsert_spans(self, spans: list[Span]) -> int:
+    def upsert_spans(self, project_id: int, spans: list[Span]) -> int:
+        """Write spans into one project; the same ids from another project stay separate rows."""
         if not spans:
             return 0
-        rows = [_span_row(span) for span in spans]
+        rows = [(project_id, *_span_row(span)) for span in spans]
         content_rows = [
-            (span.trace_id, span.span_id, span.content, len(span.content.encode("utf-8")))
+            (project_id, span.trace_id, span.span_id, span.content, len(span.content.encode("utf-8")))
             for span in spans
             if span.content is not None
         ]
@@ -301,46 +442,47 @@ class Store:
         self._conn.execute("COMMIT")
         return len(rows)
 
-    def get_trace(self, trace_id: bytes) -> list[Span]:
+    def get_trace(self, project_id: int, trace_id: bytes) -> list[Span]:
         rows = self._conn.execute(
             f"SELECT {_SPAN_COLUMNS} FROM spans "
-            "WHERE trace_id = ? ORDER BY start_ns, span_id",
-            (trace_id,),
+            "WHERE project_id = ? AND trace_id = ? ORDER BY start_ns, span_id",
+            (project_id, trace_id),
         ).fetchall()
         return [_span_from_row(row) for row in rows]
 
-    def service_spans(self, service: str | None, limit: int = 5000) -> list[Span]:
+    def service_spans(self, project_id: int, service: str | None, limit: int = 5000) -> list[Span]:
         """Newest agent spans of one service (stats window); shortcut: capped, not time-bounded."""
         rows = self._conn.execute(
-            f"SELECT {_SPAN_COLUMNS} FROM spans WHERE service_name IS ? AND {_agent_sql('spans')} "
+            f"SELECT {_SPAN_COLUMNS} FROM spans WHERE project_id = ? AND service_name IS ? AND {_agent_sql('spans')} "
             "ORDER BY start_ns DESC LIMIT ?",
-            (service, limit)).fetchall()
+            (project_id, service, limit)).fetchall()
         return [_span_from_row(r) for r in rows]
 
-    def get_span_content(self, trace_id: bytes, span_id: bytes) -> str | None:
+    def get_span_content(self, project_id: int, trace_id: bytes, span_id: bytes) -> str | None:
         row = self._conn.execute(
-            "SELECT content FROM span_content WHERE trace_id = ? AND span_id = ?",
-            (trace_id, span_id),
+            "SELECT content FROM span_content WHERE project_id = ? AND trace_id = ? AND span_id = ?",
+            (project_id, trace_id, span_id),
         ).fetchone()
         return None if row is None else row["content"]
 
-    def get_span_content_size(self, trace_id: bytes, span_id: bytes) -> int | None:
+    def get_span_content_size(self, project_id: int, trace_id: bytes, span_id: bytes) -> int | None:
         row = self._conn.execute(
-            "SELECT content_bytes FROM span_content WHERE trace_id = ? AND span_id = ?",
-            (trace_id, span_id),
+            "SELECT content_bytes FROM span_content WHERE project_id = ? AND trace_id = ? AND span_id = ?",
+            (project_id, trace_id, span_id),
         ).fetchone()
         return None if row is None else row["content_bytes"]
 
-    def get_trace_summary(self, trace_id: bytes) -> TraceSummary | None:
+    def get_trace_summary(self, project_id: int, trace_id: bytes) -> TraceSummary | None:
         row = self._conn.execute(
-            f"SELECT {_TRACE_SUMMARY_COLUMNS} FROM trace_summary WHERE trace_id = ?", (trace_id,)
+            f"SELECT {_TRACE_SUMMARY_COLUMNS} FROM trace_summary WHERE project_id = ? AND trace_id = ?",
+            (project_id, trace_id)
         ).fetchone()
         return None if row is None else _trace_summary_from_row(row)
 
-    def list_traces(self, trace_filter: TraceFilter | None = None) -> list[TraceSummary]:
+    def list_traces(self, project_id: int, trace_filter: TraceFilter | None = None) -> list[TraceSummary]:
         trace_filter = trace_filter or TraceFilter()
-        clauses: list[str] = []
-        params: list[object] = []
+        clauses: list[str] = ["ts.project_id = ?"]
+        params: list[object] = [project_id]
         if trace_filter.start_ns is not None:
             clauses.append("ts.start_ns >= ?")
             params.append(trace_filter.start_ns)
@@ -351,17 +493,18 @@ class Store:
             clauses.append("ts.service_name = ?")
             params.append(trace_filter.service_name)
         if trace_filter.agent_only:
-            clauses.append(f"EXISTS (SELECT 1 FROM spans a WHERE a.trace_id = ts.trace_id AND {_agent_sql('a')})")
+            clauses.append(f"EXISTS (SELECT 1 FROM spans a WHERE a.project_id = ts.project_id "
+                           f"AND a.trace_id = ts.trace_id AND {_agent_sql('a')})")
         if trace_filter.error_only:
             clauses.append("ts.error_count > 0")
         if trace_filter.span_name_text:
             clauses.append(
                 "EXISTS (SELECT 1 FROM spans s "
-                "WHERE s.trace_id = ts.trace_id AND s.name LIKE ?)"
+                "WHERE s.project_id = ts.project_id AND s.trace_id = ts.trace_id AND s.name LIKE ?)"
             )
             params.append(f"%{trace_filter.span_name_text}%")
 
-        where = f"WHERE {' AND '.join(clauses)}" if clauses else ""
+        where = f"WHERE {' AND '.join(clauses)}"
         sql = (
             f"SELECT {_TRACE_SUMMARY_COLUMNS} FROM trace_summary ts {where} "
             "ORDER BY ts.start_ns DESC, ts.trace_id ASC"
@@ -369,10 +512,11 @@ class Store:
         rows = self._conn.execute(sql, params).fetchall()
         return [_trace_summary_from_row(row) for row in rows]
 
-    def list_sessions(self) -> list[SessionSummary]:
+    def list_sessions(self, project_id: int) -> list[SessionSummary]:
         rows = self._conn.execute(
             "SELECT session_id, trace_count, span_count, start_ns, end_ns, "
-            "error_count FROM session_summary ORDER BY start_ns DESC"
+            "error_count FROM session_summary WHERE project_id = ? ORDER BY start_ns DESC",
+            (project_id,),
         ).fetchall()
         return [
             SessionSummary(
@@ -386,11 +530,11 @@ class Store:
             for row in rows
         ]
 
-    def get_session(self, session_id: str) -> list[TraceSummary]:
+    def get_session(self, project_id: int, session_id: str) -> list[TraceSummary]:
         rows = self._conn.execute(
             f"SELECT {_TRACE_SUMMARY_COLUMNS} FROM trace_summary ts "
-            "WHERE ts.session_id = ? ORDER BY ts.start_ns ASC, ts.trace_id ASC",
-            (session_id,),
+            "WHERE ts.project_id = ? AND ts.session_id = ? ORDER BY ts.start_ns ASC, ts.trace_id ASC",
+            (project_id, session_id),
         ).fetchall()
         return [_trace_summary_from_row(row) for row in rows]
 
@@ -437,16 +581,16 @@ class Store:
 
     def _delete_oldest(self, where: str, params: tuple, limit: int | None) -> int:
         pick = (
-            f"SELECT trace_id, span_id FROM spans WHERE {where} "
+            f"SELECT project_id, trace_id, span_id FROM spans WHERE {where} "
             f"ORDER BY start_ns, span_id{f' LIMIT {limit}' if limit else ''}"
         )
         self._conn.execute("BEGIN IMMEDIATE")
         try:
             self._conn.execute(
-                f"DELETE FROM span_content WHERE (trace_id, span_id) IN ({pick})", params
+                f"DELETE FROM span_content WHERE (project_id, trace_id, span_id) IN ({pick})", params
             )
             cur = self._conn.execute(
-                f"DELETE FROM spans WHERE (trace_id, span_id) IN ({pick})", params
+                f"DELETE FROM spans WHERE (project_id, trace_id, span_id) IN ({pick})", params
             )
         except Exception:
             self._conn.execute("ROLLBACK")

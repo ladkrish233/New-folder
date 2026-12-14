@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import argparse
 import logging
+import os
 import threading
 from typing import Sequence
 
@@ -18,7 +19,8 @@ logger = logging.getLogger("traceviewer")
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="traceviewer")
     subparsers = parser.add_subparsers(dest="command", required=True)
-    subparsers.add_parser("serve", help="run the OTLP ingest and UI server")
+    serve = subparsers.add_parser("serve", help="run the OTLP ingest and UI server")
+    serve.add_argument("--auth", action="store_true", help="server mode (same as OPENLOGFIRE_AUTH=1)")
     subparsers.add_parser("cleanup", help="apply retention policy to the store")
     return parser
 
@@ -93,6 +95,8 @@ def _configure_logging() -> None:
 def main(argv: Sequence[str] | None = None, *, server=None) -> int:
     _configure_logging()
     args = build_parser().parse_args(argv)
+    if getattr(args, "auth", False):
+        os.environ["OPENLOGFIRE_AUTH"] = "1"
     config = load_config()
 
     if args.command == "serve":

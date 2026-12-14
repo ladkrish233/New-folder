@@ -44,9 +44,9 @@ def test_cleanup_applies_retention_from_env(monkeypatch, tmp_path):
 
     db = tmp_path / "c.db"
     with Store(db) as store:
-        store.upsert_spans([Span(trace_id=b"t" * 16, span_id=b"s" * 8, received_at=0)])
+        store.upsert_spans(1, [Span(trace_id=b"t" * 16, span_id=b"s" * 8, received_at=0)])
     monkeypatch.setenv("DB_PATH", str(db))
     monkeypatch.setenv("RETENTION_DAYS", "1")
     assert main(["cleanup"]) == 0
     with Store(db) as store:
-        assert store.get_trace(b"t" * 16) == []
+        assert store.get_trace(1, b"t" * 16) == []

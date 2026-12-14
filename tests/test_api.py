@@ -27,7 +27,7 @@ def span(t, s, parent=None, **kw):
 @pytest.fixture
 def client(tmp_path):
     store = Store(tmp_path / "t.db")
-    store.upsert_spans([
+    store.upsert_spans(1, [
         span(1, 1, name="root1", session_id="S1"),
         span(1, 2, parent=1, name="llm call", content='{"msg":"hi"}'),
         span(1, 3, parent=1, name="tool", error=True),

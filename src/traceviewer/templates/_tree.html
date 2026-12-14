@@ -8,7 +8,7 @@
   <span class="label">{% for c in r.guides %}<i class="ind{{ ' c' if c }}{{ ' el' if loop.last }}"></i>{% endfor %}
     {% if r.has_kids %}<button class="box{{ ' err' if r.err_desc or s.error }}" data-n="{{ r.descendants }}" aria-expanded="{{ 'true' if expand else 'false' }}" aria-label="Toggle children">{{ '-' if expand else '+' }}{{ r.descendants }}</button>{% endif %}
     <svg class="k k-{{ k }}{{ ' err' if s.error }}" viewBox="0 0 16 16" aria-hidden="true"><path d="M8 1.5l6.5 6.5L8 14.5 1.5 8z"/></svg>
-    <a class="spanlink" href="/traces/{{ s.trace_id|hexid }}/spans/{{ s.span_id|hexid }}" data-fragment="/traces/{{ s.trace_id|hexid }}/spans/{{ s.span_id|hexid }}/fragment">{{ r.label }}</a>{% if r.sub %}<span class="sub">{{ r.sub }}</span>{% endif %}</span>
+    <a class="spanlink" href="{{ base }}/traces/{{ s.trace_id|hexid }}/spans/{{ s.span_id|hexid }}{{ tq }}" data-fragment="{{ base }}/traces/{{ s.trace_id|hexid }}/spans/{{ s.span_id|hexid }}/fragment{{ tq }}">{{ r.label }}</a>{% if r.sub %}<span class="sub">{{ r.sub }}</span>{% endif %}</span>
   <span class="pills">{% if s.error %}<span class="pill exc">exception</span>{% endif %}
     {% if tin or tout %}<span class="pill tok" title="{{ 'Sum over descendants and self' if r.has_kids else 'Tokens' }}">{% if r.has_kids %}&sum; {% endif %}&#8599;{{ tin }} &#8601;{{ tout }}</span>{% endif %}
     {% if k == "tool" %}<span class="pill tool"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M10.5 2.5a3 3 0 00-2.8 4L2.5 11.7a1.4 1.4 0 002 2L9.7 8.5a3 3 0 004-2.8l-1.9 1.9-1.6-.4-.4-1.6z"/></svg>tool</span>{% endif %}

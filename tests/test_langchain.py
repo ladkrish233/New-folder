@@ -101,7 +101,7 @@ def test_tool_panel_pairs_args_from_conversation(tmp_path):
     for s in spans:
         s.trace_id = b"\x09" * 16
     spans[1].parent_span_id = spans[0].span_id
-    store.upsert_spans(spans)
+    store.upsert_spans(1, spans)
     client = TestClient(create_app(Config(db_path=str(tmp_path / "t.db")), store=store))
     html = client.get(f"/traces/{spans[1].trace_id.hex()}/spans/{spans[1].span_id.hex()}").text
     assert "ana" in html and "call mum" in html

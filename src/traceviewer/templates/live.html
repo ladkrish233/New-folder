@@ -21,6 +21,12 @@
 <div class="status"><span id="status">Showing all records</span><span class="grow"></span>
   <button type="button" class="linkbtn" id="collapse">Collapse</button>
   <button type="button" class="linkbtn" id="live" aria-pressed="true"><span id="live-t">Disconnect</span><i class="livedot"></i></button></div>
+{% if first_run and not embed %}<div class="firstrun" id="firstrun"><h2>Send your first trace</h2>
+{% if auth_local %}<p class="muted">Project <b>{{ scope.project_name }}</b>. Local mode needs no token.</p>
+{% with token="", project_slug=scope.project_slug %}{% include "_snippet.html" %}{% endwith %}
+{% elif flash_token %}<p class="muted"><b>Copy your write token now.</b> It is shown once.</p>{% with token=flash_token, project_slug=scope.project_slug %}{% include "_snippet.html" %}{% endwith %}
+{% else %}<p class="muted">Create a write token in <a href="/o/{{ scope.org_slug }}/settings/tokens?project={{ scope.project_slug }}">Settings / Tokens</a>, then:</p>
+{% with token="olf_w_...", project_slug=scope.project_slug %}{% include "_snippet.html" %}{% endwith %}{% endif %}</div>{% endif %}
 <div class="frame" id="frame">
 <main class="center"><div id="views">
 {% if groups %}{% include "_tree.html" %}{% else %}<div id="tree" class="tree" data-poll><p class="empty" id="empty">No trace yet - send a message.</p></div>{% endif %}

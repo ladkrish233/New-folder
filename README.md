@@ -234,9 +234,61 @@ docker run --rm \
 The image `ghcr.io/ladkrish233/openlogfire:latest` (also tagged `0.2.0`) is built from this
 single package. From a checkout you can also run
 `docker compose up`, or build it with `docker build -t openlogfire-viewer .`. Ports bind
-to `127.0.0.1` in the example and the UI has **no auth**; do not expose it to an untrusted
+to `127.0.0.1` in the example and the UI has **no auth** unless you set `OPENLOGFIRE_AUTH=1` (add `-e OPENLOGFIRE_AUTH=1 -e OPENLOGFIRE_SECRET_KEY=...`, then create the first admin with `docker exec -it <container> openlogfire admin create --email ...`); do not expose it without that to an untrusted
 network. If 8080 is taken, change the host side (for example `-p 127.0.0.1:8090:8080`).
 
+
+## Server mode: organizations, projects, tokens
+
+Local mode (the default) is unchanged: no login, `127.0.0.1`. It now has one implicit organization
+`local` and one project per name: spans go to project `default` unless the client sends the header
+`X-OpenLogfire-Project: <name>`, which creates the project on first use. The UI lives at
+`/o/<org>/p/<project>/` with a project switcher; old URLs (`/`, `/traces/...`) redirect to the
+`default` project. Existing 0.2.x databases are migrated in place on first start (spans move to
+`local` / `default`; take a copy of the file first if the data matters).
+
+Server mode (`OPENLOGFIRE_AUTH=1` or `openlogfire serve --auth`) is for a shared viewer:
+
+```sh
+export DB_PATH=/data/traces.db OPENLOGFIRE_SECRET_KEY=$(python -c 'import secrets;print(secrets.token_hex(32))')
+openlogfire admin create --email you@example.com --org "My Org"   # prompts for a password
+#   or non-interactive: OPENLOGFIRE_ADMIN_PASSWORD=... openlogfire admin create --email ...
+openlogfire project create --org my-org my-agent
+openlogfire token create --project my-org/my-agent            # write token olf_w_..., prints it once
+openlogfire token create --project my-org/my-agent --read     # read token olf_r_... (API / embed)
+openlogfire serve --auth
+```
+
+Clients send `Authorization: Bearer <write token>` (env `OPENLOGFIRE_TOKEN`); a missing, invalid or
+revoked token gets `401` and nothing is written. A write token ingests into exactly its project.
+A read token reads exactly its project, so an iframe needs no cookie:
+`/sessions/<id>/embed?token=olf_r_...` (CSP `frame-ancestors` from `EMBED_ORIGINS` still applies).
+The UI needs a login; `Settings` has Projects, Tokens (a new token is shown once, only its sha256
+is stored), Members (add with a temporary password, or a single-use invite link valid 3 days) and
+Organization (rename / delete). Roles: `owner` (everything, delete org), `admin` (projects, tokens,
+members; cannot touch owners), `member` and `viewer` (read traces; currently identical). Anything
+outside your organizations answers 404.
+
+| Variable | Description |
+|---|---|
+| `OPENLOGFIRE_AUTH` | `1` = server mode. |
+| `OPENLOGFIRE_SECRET_KEY` | Signs CSRF tokens. If unset, one is generated once into `<data dir>/secret.key` (mode 0600). |
+| `OPENLOGFIRE_COOKIE_SECURE` | `1` = `Secure` flag on cookies. Set it behind HTTPS. |
+| `OPENLOGFIRE_ADMIN_PASSWORD` | Password for non-interactive `admin create`. |
+
+Security notes:
+- **Put it behind HTTPS** (a reverse proxy) and set `OPENLOGFIRE_COOKIE_SECURE=1`; tokens and
+  passwords otherwise cross the network in clear. Keep `/v1/traces` ingest on the same TLS.
+- Passwords: scrypt (N=2^15, r=8, p=1, 16-byte random salt), constant-time compare, min 10 chars.
+  Sessions: random 256-bit id in an `HttpOnly; SameSite=Lax` cookie, stored hashed, 14 days.
+  Every form carries a CSRF token. Login errors are generic; failed logins are limited to 5 per
+  15 minutes per email+IP, **in memory** (per process, reset on restart; behind a proxy all clients
+  share its IP).
+- **Not done:** SSO/OIDC, sending email (invites are links you hand over), password reset by email
+  (an admin sets a new password via the CLI or removes/re-adds the member), 2FA, audit log,
+  per-token scopes beyond read/write, trusting `X-Forwarded-For`. Retention (`RETENTION_DAYS`,
+  `MAX_BYTES`) applies to all projects together. The SQLite file is not encrypted.
+- In local mode anyone who can reach the port is the owner; keep it on `127.0.0.1`.
 
 ## What the UI shows
 
@@ -294,6 +346,7 @@ The viewer itself (`traceviewer serve`, the Docker image) is configured by envir
 | `RETENTION_DAYS` | unset (keep all) | Delete spans older than this; applied hourly by `serve` and by `traceviewer cleanup`. |
 | `MAX_BYTES` | unset (keep all) | Delete the oldest spans until the database is under this size. Same schedule. |
 | `EMBED_ORIGINS` | unset | Sites allowed to frame the `/sessions/<id>/embed` page (CSP `frame-ancestors`). |
+| `OPENLOGFIRE_AUTH` | unset (local mode) | `1` enables server mode; see [Server mode](#server-mode-organizations-projects-tokens). |
 | `MAX_REQUEST_BYTES` | 64 MiB | Largest accepted ingest request (`413` above it). |
 | `INGEST_QUEUE_SIZE` | 1000 | Bounded ingest queue; when full the sender gets `429` and retries. |
 

@@ -34,8 +34,8 @@
     <div><dt>Latency p50</dt><dd>{{ stats.p50_ns|dur }}</dd></div><div><dt>Latency p95</dt><dd>{{ stats.p95_ns|dur }}</dd></div></div>
   <table class="ops"><thead><tr><th>Operations</th><th>Count</th><th>Error %</th><th>p95</th><th></th><th></th></tr></thead><tbody>
   {% for o in stats.ops[:8] %}<tr><td class="mono">{{ o.name }}</td><td>{{ o.count }}</td><td>{{ o.error_pct }}%</td><td>{{ o.p95_ns|dur }}</td>
-    <td><a class="oplink" href="/traces/{{ o.example_trace }}/spans/{{ o.example }}" data-fragment="/traces/{{ o.example_trace }}/spans/{{ o.example }}/fragment" data-sel="{{ o.example }}">Example</a></td>
-    <td>{% if o.latest_error %}<a class="oplink err" href="/traces/{{ o.latest_error_trace }}/spans/{{ o.latest_error }}" data-fragment="/traces/{{ o.latest_error_trace }}/spans/{{ o.latest_error }}/fragment" data-sel="{{ o.latest_error }}">Latest error</a>{% endif %}</td></tr>{% endfor %}
+    <td><a class="oplink" href="{{ base }}/traces/{{ o.example_trace }}/spans/{{ o.example }}{{ tq }}" data-fragment="{{ base }}/traces/{{ o.example_trace }}/spans/{{ o.example }}/fragment{{ tq }}" data-sel="{{ o.example }}">Example</a></td>
+    <td>{% if o.latest_error %}<a class="oplink err" href="{{ base }}/traces/{{ o.latest_error_trace }}/spans/{{ o.latest_error }}{{ tq }}" data-fragment="{{ base }}/traces/{{ o.latest_error_trace }}/spans/{{ o.latest_error }}/fragment{{ tq }}" data-sel="{{ o.latest_error }}">Latest error</a>{% endif %}</td></tr>{% endfor %}
   </tbody></table>{% if stats.ops|length > 8 %}<p class="muted more">{{ stats.ops|length - 8 }} more operations</p>{% endif %}</details>{% endif %}
 <div class="tabs" role="tablist">{% if is_agent %}<button role="tab" data-tab="run" aria-selected="true">Agent Run</button>{% endif %}<button role="tab" data-tab="details" aria-selected="{{ 'false' if is_agent else 'true' }}">Details</button>{% if is_agent %}<button role="tab" data-tab="metrics" aria-selected="false">Metrics</button>{% else %}<button role="tab" data-tab="exc" aria-selected="false">Exception Traceback</button>{% endif %}<button role="tab" data-tab="raw" aria-selected="false">Raw Data</button></div>
 

@@ -2,6 +2,14 @@
 <html lang="en"{% if theme %} data-theme="{{ theme }}"{% endif %}><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>{% block title %}traceviewer{% endblock %}</title>
 <link rel="stylesheet" href="/static/app.css"></head>
-<body class="{% block bodyclass %}{% endblock %}">{% block header %}<header class="top"><a href="/"><svg class="k" viewBox="0 0 16 16" aria-hidden="true"><path d="M8 1.5l6.5 6.5L8 14.5 1.5 8z"/></svg>openlogfire</a></header>{% endblock %}
+<body class="{% block bodyclass %}{% endblock %}">{% block header %}<header class="top"><a class="brand" href="/"><svg class="k" viewBox="0 0 16 16" aria-hidden="true"><path d="M8 1.5l6.5 6.5L8 14.5 1.5 8z"/></svg>openlogfire</a>
+{% if org %}<nav class="crumb" aria-label="Breadcrumb">
+<details class="sw"><summary>{{ org.org_name }}</summary><div class="menu">{% for x in orgs %}<a href="/o/{{ x.slug }}/"{% if x.slug == org.org_slug %} aria-current="true"{% endif %}>{{ x.name }}</a>{% endfor %}</div></details>
+{% if scope %}<span class="sep">/</span><details class="sw"><summary>{{ scope.project_name }}</summary><div class="menu">
+{% for p in projects %}<a href="/o/{{ org.org_slug }}/p/{{ p.slug }}/"{% if p.slug == scope.project_slug %} aria-current="true"{% endif %}>{{ p.name }}</a>{% endfor %}
+{% if not scope.token %}<a class="more" href="/o/{{ org.org_slug }}/settings/projects">Manage projects</a>{% endif %}</div></details>{% endif %}
+</nav>{% endif %}<span class="grow"></span>
+{% if org and not (scope and scope.token) %}<a class="toplink" href="/o/{{ org.org_slug }}/settings">Settings</a>{% endif %}
+{% if user %}<span class="who">{{ user.email }}</span><a class="toplink" href="/account">Account</a><form method="post" action="/logout" class="inline"><input type="hidden" name="csrf" value="{{ csrf }}"><button class="linkbtn">Sign out</button></form>{% endif %}</header>{% endblock %}
 {% block main %}<main class="page">{% block body %}{% endblock %}</main>{% endblock %}
 <script src="/static/app.js"></script></body></html>
