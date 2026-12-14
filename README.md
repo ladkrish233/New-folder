@@ -198,3 +198,7 @@ Run the viewer without Docker: `traceviewer serve` (or `traceviewer cleanup`).
 - **Image**: built and pushed to GHCR on version tags
   (`.github/workflows/publish.yml`), starting with `linux/amd64`.
 - **Client**: not on PyPI yet. Publishing needs the maintainer's PyPI account.
+
+## License
+
+MIT, see [LICENSE](LICENSE).

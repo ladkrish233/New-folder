@@ -1,5 +1,5 @@
 [build-system]
-requires = ["setuptools>=68"]
+requires = ["setuptools>=77"]
 build-backend = "setuptools.build_meta"
 
 [project]
@@ -7,6 +7,8 @@ name = "openlogfire-viewer"
 version = "0.1.0"
 description = "openlogfire viewer: lightweight self-hosted OTLP trace viewer (Docker image, not on PyPI)"
 requires-python = ">=3.12"
+license = "MIT"
+license-files = ["LICENSE"]
 dependencies = [
     "fastapi",
     "uvicorn",
