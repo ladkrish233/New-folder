@@ -282,6 +282,7 @@ def test_cleanup_max_bytes_trims_oldest_first(tmp_path):
         store.upsert_spans(
             [make_span(span_id=_sid(i), start_ns=i, content="x" * 50_000) for i in range(1, 11)]
         )
+    with Store(path) as store:  # reopen so the WAL is checkpointed into the db file
         cap = path.stat().st_size // 2
         assert store.cleanup(max_bytes=cap) > 0
         remaining = [s.span_id for s in store.get_trace(_tid(1))]
