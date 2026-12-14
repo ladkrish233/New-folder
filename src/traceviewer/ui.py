@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import re
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -70,7 +71,8 @@ def trace_detail(request: Request, trace_id: str, store: Store = Depends(get_sto
         raise HTTPException(404, "trace not found")
     rows, total = _rows(spans)
     return templates.TemplateResponse(request, "trace.html", {
-        "trace_id": trace_id, "groups": [_group(rows, total, spans)], "n": len(rows), "total_ns": total})
+        "trace_id": trace_id, "groups": [_group(rows, total, spans)], "n": len(rows), "total_ns": total,
+        "hidden": sum(r["noise"] for r in rows)})
 
 
 @router.get("/sessions/{session_id}/embed", response_class=HTMLResponse)
@@ -85,6 +87,7 @@ def session_embed(request: Request, session_id: str, theme: str = "",
     origins = request.app.state.config.embed_origins
     resp = templates.TemplateResponse(request, "embed.html", {
         "session_id": session_id, "groups": groups, "n": sum(len(g["rows"]) for g in groups),
+        "hidden": sum(r["noise"] for g in groups for r in g["rows"]),
         "theme": theme if theme in ("dark", "light") else ""})
     resp.headers["Content-Security-Policy"] = "frame-ancestors " + (" ".join(origins) or "'none'")
     return resp
@@ -107,6 +110,27 @@ def _sub(s) -> str | None:
     return None
 
 
+_PROTOCOL = re.compile(r"^(MCP |initialize\b|notifications/|tools/|resources/|prompts/|server/|completion/|"
+                       r"logging/|sampling/|roots/|ping$)")
+_HTTP = re.compile(r"^(GET|POST|PUT|PATCH|DELETE|HEAD|OPTIONS)\b")
+_KEEP = ("agent", "llm", "tool", "retriever", "embedding")
+
+
+def is_noise(s, leaf: bool) -> bool:
+    """Plumbing a Logfire-style tree would not show: JSON-RPC/MCP protocol, bare HTTP client leaves,
+    zero-duration spans with no attributes. Never errors, never spans carrying gen_ai attributes."""
+    if s.error or "gen_ai." in (s.attributes or ""):
+        return False
+    name = s.name or ""
+    if _PROTOCOL.search(name):
+        return True
+    if s.semantic_kind in _KEEP:
+        return False
+    if leaf and (_HTTP.search(name) or s.scope_name and "httpx" in s.scope_name):
+        return True
+    return leaf and _dur(s) in (0, None) and not s.attributes
+
+
 def _rows(spans) -> tuple[list[dict], int]:
     t0 = min((s.start_ns for s in spans if s.start_ns is not None), default=0)
     t1 = max((s.end_ns for s in spans if s.end_ns is not None), default=t0)
@@ -119,17 +143,20 @@ def _rows(spans) -> tuple[list[dict], int]:
     rows: list[dict] = []
     done: set[bytes] = set()
 
-    def walk(items, parent, depth):  # depth-first so children follow their parent
+    def walk(items, parent, depth, vparent=None, vdepth=0):  # depth-first so children follow their parent
         for s in items:
             if s.span_id in done:  # cycle guard
                 continue
             done.add(s.span_id)
             st = (s.start_ns if s.start_ns is not None else t0) - t0
             en = (s.end_ns if s.end_ns is not None else t0 + st) - t0
+            noise = is_noise(s, s.span_id not in kids)
+            # vparent/vdepth place the row in the noise-free tree: kept children are promoted past hidden spans.
             rows.append(dict(span=s, depth=depth, sub=_sub(s), dur=_dur(s), has_kids=s.span_id in kids,
-                             parent=parent, left=100 * st / total,
+                             parent=parent, left=100 * st / total, noise=noise, vparent=vparent, vdepth=vdepth,
                              width=max(100 * (en - st) / total, 0.5)))
-            walk(kids.get(s.span_id, []), s.span_id, depth + 1)
+            walk(kids.get(s.span_id, []), s.span_id, depth + 1,
+                 vparent if noise else s.span_id, vdepth if noise else vdepth + 1)
 
     walk(kids.get(None, []), None, 0)
     for s in spans:  # self-parent / cycles are unreachable from roots: show them as roots

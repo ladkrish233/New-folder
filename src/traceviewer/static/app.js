@@ -6,13 +6,15 @@
 
   var frame = $("frame"), views = $("views");
   if (!frame) return;
-  var collapsed = {}, selected = null, query = "";
+  var collapsed = {}, selected = null, query = "", showAll = false;
 
   // One pass in row order: a row hides when its parent is hidden or collapsed; the filter wins over collapse.
   function layout() {
-    var hide = {};
+    var hide = {}, tree = $("tree");
+    tree.classList.toggle("all", showAll);
+    var tg = $("noise-toggle"); if (tg) tg.textContent = showAll ? "Hide noise" : "Show all";
     document.querySelectorAll("#tree .row").forEach(function (r) {
-      var p = r.dataset.parent, id = r.dataset.id, name = r.textContent.toLowerCase();
+      var p = showAll ? r.dataset.parent : r.dataset.vparent, id = r.dataset.id, name = r.textContent.toLowerCase();
       hide[id] = !!p && (hide[p] || !!collapsed[p]);
       r.classList.toggle("hidden", !query && hide[id]);
       r.classList.toggle("nomatch", !!query && name.indexOf(query) < 0);
@@ -49,6 +51,7 @@
       .catch(function () { if (my === token) pane.innerHTML = '<div class="empty">Could not load span.</div>'; });
   }
   views.addEventListener("click", function (e) {
+    if (e.target.closest("#noise-toggle")) { showAll = !showAll; layout(); return; }
     var tg = e.target.closest("button.toggle");
     if (tg) { var id = tg.closest(".row").dataset.id; collapsed[id] = !collapsed[id]; layout(); return; }
     var row = e.target.closest(".row");

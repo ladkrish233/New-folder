@@ -47,7 +47,7 @@ tbody tr:hover{background:var(--hover)}td a{color:var(--text);font-weight:500}td
 .row{height:30px;cursor:pointer}
 .row:hover{background:var(--hover)}.row.selected{background:var(--sel);box-shadow:inset 2px 0 var(--accent)}
 .row.hidden,.row.nomatch{display:none}
-.label{display:flex;align-items:center;gap:6px;min-width:0;padding-left:calc(var(--depth)*14px);white-space:nowrap}
+.label{display:flex;align-items:center;gap:6px;min-width:0;padding-left:calc(var(--d,var(--vdepth))*14px);white-space:nowrap}
 .toggle{width:16px;height:16px;padding:0;border:0;background:none;flex:none;position:relative;color:var(--faint)}
 button.toggle::before{content:"";position:absolute;left:5px;top:4px;border:4px solid transparent;border-left:5px solid currentColor;border-right:0;transition:transform .12s}
 button.toggle[aria-expanded=true]::before{transform:rotate(90deg);left:4px}
@@ -74,3 +74,8 @@ summary{cursor:pointer;color:var(--muted)}.tool summary{font-family:var(--mono);
 .tool .role{margin-top:8px}.tool pre{margin-top:0}.attrs{margin-top:18px}
 .facts{display:flex;flex-wrap:wrap;gap:6px 24px;margin:18px 0 0;padding-top:12px;border-top:1px solid var(--line)}
 .facts div{display:flex;flex-direction:column}.facts dt{font-size:11px;color:var(--faint)}.facts dd{margin:0}
+/* noise: protocol spans hidden unless .all; kept rows use their promoted depth */
+.tree.all .row{--d:var(--depth)}
+.tree:not(.all) .row[data-noise=true]{display:none}
+.noise{padding:6px 16px;color:var(--faint);font-size:12px;border-bottom:1px solid var(--line)}
+.linkbtn{border:0;background:none;height:auto;padding:0;color:var(--accent);cursor:pointer}.linkbtn:hover{background:none;text-decoration:underline}

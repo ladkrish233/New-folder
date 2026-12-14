@@ -193,3 +193,40 @@ def test_session_embed_theme_param_pins_the_theme(session_client):
 def test_session_embed_of_a_conversation_without_traces_waits_for_them(session_client):
     r = session_client.get("/sessions/nope/embed")
     assert r.status_code == 200 and "No trace yet" in r.text
+
+
+def _s(name, **kw):
+    return Span(trace_id=tid(9), span_id=sid(kw.pop("i", 1)), name=name, start_ns=0, end_ns=kw.pop("end", 5), **kw)
+
+
+@pytest.mark.parametrize("name,kw,leaf,noise", [
+    ("MCP send server/discover", {}, True, True),
+    ("tools/list", {"semantic_kind": "tool"}, True, True),
+    ("notifications/initialized", {}, True, True),
+    ("POST", {}, True, True),
+    ("POST", {"semantic_kind": "llm"}, True, False),
+    ("POST", {}, False, False),
+    ("invoke_agent Test", {"semantic_kind": "agent"}, False, False),
+    ("MCP send tools/list", {"error": True}, True, False),
+    ("tools/list", {"attributes": '{"gen_ai.tool.name":"x"}'}, True, False),
+    ("plumbing", {"end": 0}, True, True),
+    ("plumbing", {"end": 0, "attributes": '{"a":1}'}, True, False),
+    ("compact_messages", {}, True, False),
+])
+def test_is_noise(name, kw, leaf, noise):
+    from traceviewer.ui import is_noise
+    assert is_noise(_s(name, **kw), leaf) is noise
+
+
+def test_noise_is_hidden_by_default_and_kept_children_are_promoted(tmp_path):
+    store = Store(tmp_path / "n.db")
+    store.upsert_spans([
+        span(1, 1, name="invoke_agent", semantic_kind="agent", session_id="c"),
+        span(1, 2, parent=1, name="MCP send tools/list", session_id="c"),
+        span(1, 3, parent=2, name="chat x", semantic_kind="llm", session_id="c"),
+    ])
+    c = TestClient(create_app(Config(db_path=str(tmp_path / "n.db")), store=store))
+    html = c.get("/sessions/c/embed").text
+    assert "1 hidden span" in html and "Show all" in html and html.count('data-noise="true"') == 1
+    assert f'data-vparent="{sid(1).hex()}"' in html  # chat x promoted under the agent
+    store.close()
