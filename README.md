@@ -287,8 +287,38 @@ Security notes:
 - **Not done:** SSO/OIDC, sending email (invites are links you hand over), password reset by email
   (an admin sets a new password via the CLI or removes/re-adds the member), 2FA, audit log,
   per-token scopes beyond read/write, trusting `X-Forwarded-For`. Retention (`RETENTION_DAYS`,
-  `MAX_BYTES`) applies to all projects together. The SQLite file is not encrypted.
+  `MAX_BYTES`) is global unless a project overrides it (`openlogfire project retention <org>/<project> --days N --error-days M`). The SQLite files are not encrypted.
 - In local mode anyone who can reach the port is the owner; keep it on `127.0.0.1`.
+
+## Scaling and limits
+
+One process, one box, SQLite. Span data is stored per project per month (`spans/<project>/<YYYY-MM>.db` next to
+`traces.db`), so the newest month is the only hot file, old data is removed by deleting files, and one busy project
+cannot stall another (each has its own writer and bounded queue; a full queue answers `429` for that project only).
+
+Measured on a 16-thread desktop with NVMe (details in [docs/perf/results.md](docs/perf/results.md)):
+
+- **Ingest:** ~7,000 spans/s sustained from 100k to 5M spans (about 900 agent traces/s), more over HTTP with several senders.
+- **Reads stay flat:** trace list first page, opening a trace and filtered lists take 1-3 ms at 5M spans (21 GB); they
+  were 1-6 s before. The trace list uses cursor pagination (`next_cursor`); counting (`?count=1`) and span-name search
+  scan and are the first things to slow down (~70 ms at 1M spans).
+- **Size:** ~4.4 KB per span with content compressed; `MAX_BYTES`/`RETENTION_DAYS` drop whole monthly files.
+- **Metrics without scanning spans:** `GET /o/<org>/p/<project>/api/metrics?from=&to=&group_by=model,service&interval=hour|day`
+  reads hourly rollups (counts, errors, tokens, cost, latency histogram; also by `user.id` and `tag` when present).
+- **Heavy reads in the background:** `POST .../api/jobs {"kind":"export_traces","params":{"format":"csv"}}`, poll
+  `GET .../api/jobs/<id>`, download `.../result`.
+
+Who it fits: a team or a product with agent traffic up to a few million spans per day on one machine, with a
+retention window you can afford in disk (about 4-5 GB per million spans). What it does not do: more than one writer
+process, replication or failover, a real-time firehose beyond ~7k spans/s per box, queries over many months of detail.
+
+Beyond that, the span-storage surface is one small interface (`traceviewer/spanstore.py`, `SpanStore`): write a
+batch, get a trace, list traces, sessions, content, metrics, retention. Another backend (Postgres, ClickHouse)
+implements it; [docs/storage.md](docs/storage.md) says how each method maps. Nothing else in the app touches storage.
+
+Upgrading from an older single-file database is automatic (backup `traces.db.bak-<time>` kept; counts are compared
+before anything is dropped); `openlogfire migrate-storage` does it on demand and `openlogfire rebuild-rollups` recomputes
+the metric tables from span data.
 
 ## What the UI shows
 
@@ -342,13 +372,15 @@ The viewer itself (`traceviewer serve`, the Docker image) is configured by envir
 |---|---|---|
 | `OTLP_LISTEN_ADDR` | `0.0.0.0:4318` | OTLP/HTTP ingest server (`POST /v1/traces`). |
 | `UI_LISTEN_ADDR` | `0.0.0.0:8080` | UI and read API (`/healthz` for health checks). The UI port also accepts `POST /v1/traces`. |
-| `DB_PATH` | `/data/traces.db` | SQLite database path; mount `/data` to persist. Falls back to `traces.db` in the working directory when `/data` is not writable. |
-| `RETENTION_DAYS` | unset (keep all) | Delete spans older than this; applied hourly by `serve` and by `traceviewer cleanup`. |
-| `MAX_BYTES` | unset (keep all) | Delete the oldest spans until the database is under this size. Same schedule. |
+| `DB_PATH` | `/data/traces.db` | The small catalog database (accounts, projects, tokens, jobs); span data lives next to it in `spans/<project>/<YYYY-MM>.db`. Mount `/data` to persist. Falls back to `traces.db` in the working directory when `/data` is not writable. An older single-file database is migrated automatically on first start (backup: `traces.db.bak-<time>`). |
+| `RETENTION_DAYS` | unset (keep all) | Remove traces that started longer ago than this. Whole monthly files are dropped (fast); only the month the cutoff falls in is trimmed row by row. Applied hourly by `serve` and by `traceviewer cleanup`. |
+| `RETENTION_ERROR_DAYS` | unset | Keep traces with errors this long (at least `RETENTION_DAYS`). |
+| `MAX_BYTES` | unset (keep all) | Drop the oldest monthly files until span data fits this size. Same schedule. |
+| `JOB_TTL_S` | 86400 | Finished export jobs and their result files are removed after this. |
 | `EMBED_ORIGINS` | unset | Sites allowed to frame the `/sessions/<id>/embed` page (CSP `frame-ancestors`). |
 | `OPENLOGFIRE_AUTH` | unset (local mode) | `1` enables server mode; see [Server mode](#server-mode-organizations-projects-tokens). |
 | `MAX_REQUEST_BYTES` | 64 MiB | Largest accepted ingest request (`413` above it). |
-| `INGEST_QUEUE_SIZE` | 1000 | Bounded ingest queue; when full the sender gets `429` and retries. |
+| `INGEST_QUEUE_SIZE` | 1000 | Bounded ingest queue **per project**; when a project's queue is full its sender gets `429` and retries, other projects are unaffected. |
 
 By default **nothing is deleted**. Heavy payloads (messages, tool arguments and
 results) are stored separately from spans and are only loaded when you open a
@@ -361,7 +393,8 @@ span.
 
 ```
 src/openlogfire/   the client + CLI (configure, instrument_*, local viewer lifecycle)
-src/traceviewer/   the viewer (OTLP ingest, SQLite store, UI)
+src/traceviewer/   the viewer (OTLP ingest, partitioned SQLite store, rollups, jobs, UI)
+bench/             storage benchmark (`bench_storage.py`); docs/perf has the measurements, docs/storage.md the design
 tests/             all tests
 pyproject.toml     one distribution: openlogfire (console scripts: openlogfire, traceviewer)
 docs/specs/v1.md   the v1 spec

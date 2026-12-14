@@ -36,7 +36,7 @@ PROJECTS = ["alpha", "beta", "gamma", "delta"]
 PROJECT_WEIGHTS = [50, 25, 15, 10]
 SERVICES = ["support-agent", "research-agent", "billing-agent"]
 MODELS = ["gpt-4o-mini", "gpt-4.1", "gpt-4o"]
-SPREAD_DAYS = 180
+SPREAD_DAYS = int(os.environ.get("BENCH_SPREAD_DAYS", 180))  # 180 = the published runs; longer = more monthly shards
 
 
 class Gen:
@@ -349,6 +349,9 @@ def read_bench(data: Path, sample: dict) -> dict:
     res["open_trace"] = measure(srv, "open", [f"/api/traces/{t[1]}?project={t[0]}" for t in pick], max_n=120)
     res["sessions_list"] = measure(srv, "sess", [f"/api/sessions?project={p}" for p in proj], max_n=12)
     res["service_card"] = measure(srv, "card", [f"/o/local/p/{t[0]}/traces/{t[1]}/spans/{t[2]}" for t in pick], max_n=40)
+    if os.environ.get("BENCH_EXTRA"):  # worst cases: a span-name filter that matches nothing scans every trace; counting scans too
+        res["list_text_nomatch"] = measure(srv, "q", [f"/api/traces?project={p}&limit=50&q=zzzz-no-such-span" for p in proj], max_n=8, budget_s=120)
+        res["list_count"] = measure(srv, "count", [f"/api/traces?project={p}&limit=50&count=1" for p in proj], max_n=8, budget_s=120)
     res["rss_after_reads_mb"] = round(srv.rss_mb(), 1)
     srv.stop()
     return res
