@@ -47,11 +47,11 @@ All configuration is via environment variables (no config file).
 
 | Variable           | Default            | Description                                             |
 | ------------------ | ------------------ | ------------------------------------------------------- |
-| `OTLP_LISTEN_ADDR` | `0.0.0.0:4318`     | OTLP/HTTP ingest bind address (`POST /v1/traces`).      |
-| `UI_LISTEN_ADDR`   | `0.0.0.0:8080`     | UI bind address (`/healthz` for health checks).         |
+| `OTLP_LISTEN_ADDR` | `0.0.0.0:4318`     | OTLP/HTTP ingest server (`POST /v1/traces`, ingest only). |
+| `UI_LISTEN_ADDR`   | `0.0.0.0:8080`     | UI and read API server (`/healthz` for health checks).  |
 | `DB_PATH`          | `/data/traces.db`  | SQLite database path; mount `/data` to persist.         |
-| `RETENTION_DAYS`   | _(unset / keep)_   | Optional retention window applied by `traceviewer cleanup`. |
-| `MAX_BYTES`        | _(unset / keep)_   | Optional size cap applied by `traceviewer cleanup`.     |
+| `RETENTION_DAYS`   | _(unset / keep)_   | Optional retention window; applied hourly by `serve` and by `traceviewer cleanup`. |
+| `MAX_BYTES`        | _(unset / keep)_   | Optional size cap; applied hourly by `serve` and by `traceviewer cleanup`. |
 
 For local (non-Docker) development, `DB_PATH` falls back to `traces.db` in the
 working directory when `/data` is not writable.
@@ -65,10 +65,13 @@ working directory when `/data` is not writable.
 
 ```sh
 python -m venv .venv
-.venv\Scripts\pip.exe install -r requirements.txt   # Windows
-# .venv/bin/pip install -r requirements.txt          # macOS/Linux
+.venv\Scripts\pip.exe install -r requirements-dev.txt   # Windows
+# .venv/bin/pip install -r requirements-dev.txt      # macOS/Linux
 .venv\Scripts\python.exe -m pytest
 ```
+
+`serve` runs two servers (OTLP on `OTLP_LISTEN_ADDR`, UI on `UI_LISTEN_ADDR`); the
+UI port also still accepts `POST /v1/traces`.
 
 Run the CLI directly: `traceviewer serve` or `traceviewer cleanup`.
 

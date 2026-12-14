@@ -224,19 +224,19 @@ def test_content_is_stored_separately_and_not_loaded_by_trace_reads(store):
 
     assert span.content is None
     assert summary.span_count == 1
-    assert store.get_span_content(_sid(1)) == '{"messages": ["hello"]}'
+    assert store.get_span_content(_tid(1), _sid(1)) == '{"messages": ["hello"]}'
 
 
 def test_get_span_content_returns_none_when_absent(store):
     store.upsert_spans([make_span(span_id=_sid(1))])
-    assert store.get_span_content(_sid(1)) is None
+    assert store.get_span_content(_tid(1), _sid(1)) is None
 
 
 def test_upsert_records_content_byte_length(store):
     payload = "x" * 42
     store.upsert_spans([make_span(span_id=_sid(1), content=payload)])
 
-    size = store.get_span_content_size(_sid(1))
+    size = store.get_span_content_size(_tid(1), _sid(1))
 
     assert size == 42
 
@@ -272,8 +272,8 @@ def test_cleanup_retention_days_removes_old_spans_and_content(tmp_path):
         _seed_cleanup(store, now)
         assert store.cleanup(retention_days=5, now_ms=now) == 1
         assert [s.span_id for s in store.get_trace(_tid(1))] == [_sid(2)]
-        assert store.get_span_content(_sid(1)) is None
-        assert store.get_span_content(_sid(2)) == "new"
+        assert store.get_span_content(_tid(1), _sid(1)) is None
+        assert store.get_span_content(_tid(1), _sid(2)) == "new"
 
 
 def test_cleanup_max_bytes_trims_oldest_first(tmp_path):

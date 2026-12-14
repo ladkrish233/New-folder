@@ -1,6 +1,4 @@
-fastapi
-uvicorn
-jinja2
-opentelemetry-proto
-pytest
-httpx
+fastapi==0.166.0
+uvicorn==0.56.0
+jinja2==3.1.6
+opentelemetry-proto==1.46.1
