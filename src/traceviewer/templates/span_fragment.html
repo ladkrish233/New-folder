@@ -22,7 +22,7 @@
 {% for m in content.messages %}<div class="card {{ m.role }}"><div class="ch"><span>{{ m.role }} <i>{{ '&#8601;'|safe if m.role in ('assistant', 'tool') else '&#8599;'|safe }}</i></span><button class="cp" data-copy="{{ m.content if m.content is string else m.content|tojson }}" aria-label="Copy message">&#10064;</button></div>
   <div class="bubble">{{ m.content if m.content is string else m.content|tojson }}</div></div>{% endfor %}
 {% for c in content.tool_calls %}<div class="card assistant"><div class="ch"><span>assistant <i>&#8601;</i></span></div>
-  <div class="bubble"><div class="lbl">Tool calls</div><details class="tool" open><summary>{{ c.name }}</summary>
+  <div class="bubble plain"><div class="lbl">Tool calls</div><details class="tool" open><summary>{{ c.name }}</summary>
   <div class="lbl">arguments</div>{{ tree(c.args) }}<div class="lbl">result</div>{{ tree(c.result) }}</details></div></div>{% endfor %}
 </div>
 <div class="view" data-viewpane="json" hidden>{{ tree(content) }}</div>

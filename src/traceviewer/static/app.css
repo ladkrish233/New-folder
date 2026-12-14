@@ -59,7 +59,7 @@ svg.ic{width:16px;height:16px;fill:none;stroke:currentColor;stroke-width:1.5;str
 @media (prefers-reduced-motion:reduce){.frame.animating{transition:none}}
 .embed .frame,.embed .toolbar,.embed .hist,.embed .status{margin-left:8px;margin-right:8px}.embed .toolbar{padding-left:0;padding-right:0}
 /* span list */
-.tree{font:13px var(--mono);min-width:max-content}
+.tree{font:13px var(--mono)}
 .grp{border-bottom:1px solid var(--line)}.grp:last-child{border-bottom:0}.grp.out{display:none}
 .row{display:flex;align-items:center;gap:8px;height:30px;padding:0 12px;cursor:pointer;border-top:1px solid transparent;white-space:nowrap}
 .row:hover{background:var(--hover)}.row.selected{background:var(--sel)}
@@ -83,8 +83,8 @@ svg.ic{width:16px;height:16px;fill:none;stroke:currentColor;stroke-width:1.5;str
 .pill.llm{border-radius:10px;color:var(--text);border-color:var(--line2)}.pill.llm i{width:8px;height:8px;border-radius:50%;background:var(--green);margin-right:5px}
 .pill.tok{border-radius:10px;color:var(--text)}
 .pill.exc{color:var(--danger);border-color:var(--danger);background:rgba(229,72,77,.12)}
-.track{flex:none;position:relative;width:200px;height:100%;display:none}
-.grp.open .track{display:block}
+.track{flex:none;position:relative;width:clamp(60px,14vw,200px);height:100%;display:none}
+.grp.open .track{display:block}.frame[data-open] .track{display:none}
 .bar{position:absolute;top:13px;height:4px;border-radius:2px;background:var(--bar);min-width:3px}
 .bar::before,.bar::after{content:"";position:absolute;top:-3px;height:10px;width:1px;background:var(--bar)}.bar::before{left:0}.bar::after{right:0}
 .row[data-error=true] .bar,.row[data-error=true] .bar::before,.row[data-error=true] .bar::after{background:var(--danger-bg)}
@@ -95,7 +95,7 @@ svg.ic{width:16px;height:16px;fill:none;stroke:currentColor;stroke-width:1.5;str
 .iconbtn{width:28px;height:28px;padding:0;border:0;background:none;color:var(--muted);display:grid;place-items:center}.iconbtn:hover{color:var(--text)}
 .banner{background:var(--danger-bg);color:#fff;font-style:italic;padding:4px 14px}
 .pills-row{display:flex;flex-wrap:wrap;gap:6px;padding:10px 14px}
-.pills-row .pill{height:24px;max-width:none;background:var(--bg2);color:var(--text);font:12px var(--mono);gap:6px}.pills-row .pill i{font-style:italic;color:var(--muted)}
+.pills-row .pill{min-height:24px;max-width:100%;white-space:nowrap;overflow:visible;background:var(--bg2);color:var(--text);font:12px var(--mono);gap:6px}.pills-row .pill i{font-style:italic;color:var(--muted)}
 .cp{border:0;background:none;padding:0 2px;height:auto;color:var(--muted);font-size:13px}.cp:hover{background:none;color:var(--text)}
 .tabs{display:flex;gap:4px;padding:0 14px;border-bottom:1px solid var(--line)}
 .tabs button{border:0;border-bottom:2px solid transparent;border-radius:0;background:none;height:34px;color:var(--muted)}
@@ -107,11 +107,11 @@ svg.ic{width:16px;height:16px;fill:none;stroke:currentColor;stroke-width:1.5;str
 .card.user{background:var(--bg);border-color:var(--userbd)}.card.assistant,.card.tool{background:var(--asstbg);border-color:var(--asstbd);margin-right:14px}
 .ch{display:flex;justify-content:space-between;align-items:center;padding:6px 12px;border-bottom:1px solid;border-color:inherit}.ch i{font-style:normal;color:var(--muted);margin-left:4px}
 .bubble{white-space:pre-wrap;word-break:break-word;padding:10px 12px}
-.lbl{font-size:12px;color:var(--muted);margin:6px 0 2px}.tool summary{cursor:pointer;font-family:var(--mono);color:var(--text)}
+.bubble.plain{white-space:normal}.lbl{font-size:12px;color:var(--muted);margin:6px 0 2px}.tool summary{cursor:pointer;font-family:var(--mono);color:var(--text)}
 .facts{display:flex;flex-wrap:wrap;gap:6px 24px;margin:12px 0 0;padding-top:12px;border-top:1px solid var(--line)}
 .facts div{display:flex;flex-direction:column}.facts dt{font-size:11px;color:var(--faint)}.facts dd{margin:0}
 .tabp h2{font-size:16px;font-weight:600;margin:18px 0 6px}
-.sec{margin-top:16px}.sec summary{font-size:16px;font-weight:600;cursor:pointer;padding-bottom:6px;border-bottom:1px solid var(--line);margin-bottom:8px}
+.sec{margin-top:16px}.sec>summary{font-size:16px;font-weight:600;cursor:pointer;padding-bottom:6px;border-bottom:1px solid var(--line);margin-bottom:8px}
 .exctitle{color:var(--danger);margin:0 0 6px}
 /* json tree */
 .jt{font:12px/1.7 var(--mono)}.jt>summary{cursor:pointer;list-style:none;display:inline}.jt>summary::-webkit-details-marker{display:none}
