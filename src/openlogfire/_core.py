@@ -9,10 +9,11 @@ import sys
 from collections.abc import Iterator
 from pathlib import Path
 from typing import Any
+from urllib.parse import urlparse
 
 log = logging.getLogger("openlogfire")
 
-DEFAULT_ENDPOINT = "http://localhost:4318"
+DEFAULT_ENDPOINT = "http://localhost:4318"  # port overridable with OPENLOGFIRE_INGEST_PORT
 _SESSION_KEY = "openlogfire.session_id"
 _EXPORT_TIMEOUT_S = 3  # an unreachable viewer must not stall the app (or its exit flush)
 
@@ -22,8 +23,9 @@ _send_content = True
 
 def resolve_endpoint(endpoint: str | None = None) -> str:
     """arg > OPENLOGFIRE_ENDPOINT > OTEL_EXPORTER_OTLP_ENDPOINT > localhost; always ends in /v1/traces."""
+    default = f"http://localhost:{os.environ.get('OPENLOGFIRE_INGEST_PORT') or 4318}"
     base = (endpoint or os.environ.get("OPENLOGFIRE_ENDPOINT") or os.environ.get("OTEL_EXPORTER_OTLP_ENDPOINT")
-            or DEFAULT_ENDPOINT).rstrip("/")
+            or default).rstrip("/")
     return base if base.endswith("/v1/traces") else base + "/v1/traces"
 
 
@@ -58,29 +60,86 @@ def _session_processor() -> Any:
     return SessionProcessor()
 
 
-def configure(endpoint: str | None = None, service_name: str | None = None, send_content: bool = True) -> None:
-    """Send OTel traces to an openlogfire viewer. Idempotent (later calls are ignored); never raises."""
+def _flag(name: str) -> bool:
+    return os.environ.get(name, "").strip().lower() in ("1", "true", "yes", "on")
+
+
+def _exporter(endpoint: str) -> Any:
+    from opentelemetry.exporter.otlp.proto.http.trace_exporter import OTLPSpanExporter
+
+    return OTLPSpanExporter(endpoint=endpoint, timeout=_EXPORT_TIMEOUT_S)
+
+
+def _say(line: str, stream: Any = None) -> None:
+    try:
+        print(line, file=stream or sys.stderr, flush=True)
+    except Exception:  # a closed/odd stderr must not matter
+        pass
+
+
+def _link_processor(ui_url: str, stream: Any = None) -> Any:
+    """Prints `openlogfire trace URL: <ui>/traces/<id>` once per trace, when its root span ends."""
+    from opentelemetry.sdk.trace import SpanProcessor
+
+    seen: set[int] = set()
+
+    class LinkProcessor(SpanProcessor):
+        def on_end(self, span: Any) -> None:
+            try:
+                tid = span.context.trace_id
+                if span.parent is None and tid not in seen:
+                    seen.add(tid)
+                    _say(f"openlogfire trace URL: {ui_url}/traces/{tid:032x}", stream)
+            except Exception:
+                pass
+
+    return LinkProcessor()
+
+
+def configure(endpoint: str | None = None, service_name: str | None = None, send_content: bool = True,
+              local_viewer: bool = True, ui_url: str | None = None, quiet: bool = False,
+              trace_links: bool = False) -> None:
+    """Send OTel traces to an openlogfire viewer. Idempotent (later calls are ignored); never raises.
+
+    For a loopback endpoint it starts (or reuses) a local background viewer and prints its URL on stderr.
+    """
     global _provider, _send_content
     if _provider is not None:
         log.debug("openlogfire.configure() already called; ignoring")
         return
     try:
         from opentelemetry import trace
-        from opentelemetry.exporter.otlp.proto.http.trace_exporter import OTLPSpanExporter
         from opentelemetry.sdk.resources import Resource
         from opentelemetry.sdk.trace import TracerProvider
         from opentelemetry.sdk.trace.export import BatchSpanProcessor
     except ImportError as e:
         raise ImportError("openlogfire.configure() needs the OpenTelemetry SDK: pip install openlogfire") from e
     try:
+        from openlogfire import _viewer
+
+        quiet = quiet or _flag("OPENLOGFIRE_QUIET")
+        target = resolve_endpoint(endpoint)
+        ui = ui_url or os.environ.get("OPENLOGFIRE_UI_URL")
+        if not ui and local_viewer and os.environ.get("OPENLOGFIRE_LOCAL_VIEWER") != "0":
+            try:
+                ui = _viewer.ensure_viewer(target)
+            except Exception:  # viewer trouble must not cost the user their tracing
+                ui = None
+            port = urlparse(target).port
+            if not ui and not quiet and _viewer.is_local(target) and port and not _viewer.port_open("127.0.0.1", port):
+                _say(f"openlogfire: could not start the local viewer (log: {_viewer.data_dir() / 'viewer.log'}); "
+                     "spans will not be stored. Try `openlogfire serve`")
+        ui = ui.rstrip("/") if ui else None
         logging.getLogger("opentelemetry.exporter.otlp.proto.http.trace_exporter").addFilter(_LogOnce())
         provider = TracerProvider(resource=Resource.create({"service.name": resolve_service_name(service_name)}))
         provider.add_span_processor(_session_processor())
-        provider.add_span_processor(BatchSpanProcessor(
-            OTLPSpanExporter(endpoint=resolve_endpoint(endpoint), timeout=_EXPORT_TIMEOUT_S),
-            export_timeout_millis=_EXPORT_TIMEOUT_S * 1000))
+        if ui and not quiet and (trace_links or _flag("OPENLOGFIRE_TRACE_LINKS")):
+            provider.add_span_processor(_link_processor(ui))
+        provider.add_span_processor(BatchSpanProcessor(_exporter(target), export_timeout_millis=_EXPORT_TIMEOUT_S * 1000))
         trace.set_tracer_provider(provider)
         _provider, _send_content = provider, send_content
+        if ui and not quiet:
+            _say(f"openlogfire viewer URL: {ui}")
     except Exception:  # telemetry must never take the app down
         log.warning("openlogfire.configure() failed; tracing disabled", exc_info=True)
 

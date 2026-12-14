@@ -18,6 +18,8 @@ from openlogfire import _core
 
 @pytest.fixture(autouse=True)
 def clean(monkeypatch):
+    monkeypatch.setenv("OPENLOGFIRE_LOCAL_VIEWER", "0")
+    monkeypatch.delenv("OPENLOGFIRE_INGEST_PORT", raising=False)
     for k in ("OPENLOGFIRE_ENDPOINT", "OTEL_EXPORTER_OTLP_ENDPOINT", "OTEL_SERVICE_NAME"):
         monkeypatch.delenv(k, raising=False)
     monkeypatch.setattr(_core, "_provider", None)

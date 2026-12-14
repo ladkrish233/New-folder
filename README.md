@@ -14,15 +14,120 @@ results, tokens and cost.
   See [Framework support](#framework-support) for what is actually tested.
 - **Agent-only by default**: HTTP, MCP and other plumbing spans are hidden.
   One Filter option shows everything.
-- **Light**: one container (~45 MiB RAM idle in our dev stack), one SQLite file.
+- **Light**: one background process (~45 MiB RAM idle), one SQLite file.
 - **Traces only**: text, timings and attributes. **Audio is never recorded.**
 
-> **Status:** v0.1. The client is on PyPI (`pip install openlogfire`) and the viewer
-> is a public image: `ghcr.io/ladkrish233/openlogfire:latest`.
+> **Status:** v0.2. One package, no Docker needed: `pip install openlogfire` includes the
+> viewer and the client. Docker is optional, for a shared viewer.
 
 ## Quickstart
 
-### 1. Run the viewer
+```sh
+pip install openlogfire                   # client + viewer in one package
+pip install "openlogfire[langchain]"      # + OpenInference for LangChain / LangGraph
+pip install "openlogfire[openai]"         # + OpenInference for the OpenAI SDK
+```
+
+If `pip` is not found (common on Windows or in a venv without pip), run it through
+Python: `python -m pip install openlogfire`. With uv: `uv pip install openlogfire` or
+`uv add openlogfire`. Python 3.12 or newer. It does not install pydantic-ai:
+`instrument_pydantic_ai()` uses the one you already have.
+
+Add three lines to your agent:
+
+```python
+import openlogfire
+openlogfire.configure()                 # like logfire.configure()
+openlogfire.instrument_pydantic_ai()    # like logfire.instrument_pydantic_ai()
+```
+
+Run your app as usual. On every run `configure()` prints one line to stderr:
+
+```
+openlogfire viewer URL: http://127.0.0.1:8765
+```
+
+Click it. The first run starts the viewer in the background for you; later runs reuse it,
+and it keeps running after your script exits, so the link still works and history persists.
+
+For LangChain / LangGraph use `openlogfire.instrument_langchain()`, for the OpenAI SDK
+`openlogfire.instrument_openai()`.
+
+### How the local viewer works
+
+`configure()` starts a viewer only when the endpoint is the default or a loopback host
+(`localhost`, `127.0.0.1`, `::1`) and nothing is listening on the ingest port yet. It runs
+`python -m traceviewer serve` detached, bound to `127.0.0.1` (OTLP on 4318, UI on 8765, or
+the next free port if 8765 is taken), waits up to ~3 s for it to be healthy, and records
+pid and ports in a state file. If anything fails it prints one hint line and your app
+carries on (spans just fail to export, as without a viewer). A remote endpoint never
+starts anything.
+
+- **Local only, no auth.** The viewer listens on `127.0.0.1` and has no login. Anyone with
+  access to your machine's loopback can read your traces. For a shared viewer see the
+  Docker section below.
+- **Where data lives**: Linux/macOS `~/.local/share/openlogfire` (or `~/.openlogfire` if
+  that is not writable); Windows `%LOCALAPPDATA%\openlogfire`. It holds `traces.db`,
+  `viewer.log` and `state.json`. Windows support is written but has not been run on a
+  real Windows host.
+
+### Command line
+
+| Command | What it does |
+|---|---|
+| `openlogfire status` | Is the background viewer running? URL, pid, ingest port, database path. |
+| `openlogfire stop` | Stops the background viewer, only after checking the recorded pid answers `/healthz` as an openlogfire viewer. The database is kept. |
+| `openlogfire open` | Opens the viewer in your browser. |
+| `openlogfire serve` | Runs the viewer in the foreground (same as `traceviewer serve`, with local defaults: `127.0.0.1`, port 4318/8765, database in the data dir). |
+
+### Settings
+
+| Parameter | Environment variable | Default |
+|---|---|---|
+| `endpoint` | `OPENLOGFIRE_ENDPOINT`, then `OTEL_EXPORTER_OTLP_ENDPOINT` | `http://localhost:4318` |
+| `local_viewer` | `OPENLOGFIRE_LOCAL_VIEWER=0` turns it off | on |
+| `ui_url` | `OPENLOGFIRE_UI_URL` | the auto-started viewer |
+| `quiet` | `OPENLOGFIRE_QUIET=1` (no printing at all) | off |
+| `trace_links` | `OPENLOGFIRE_TRACE_LINKS=1` | off |
+| `service_name` | `OTEL_SERVICE_NAME` | the script name |
+| `send_content` | | `True` |
+| | `OPENLOGFIRE_UI_PORT`, `OPENLOGFIRE_INGEST_PORT` | 8765, 4318 |
+
+With `trace_links` on, a root span ending also prints
+`openlogfire trace URL: http://127.0.0.1:8765/traces/<trace id>`, once per trace; that page
+opens with the agent run selected. Links are printed only when the UI URL is known (an
+auto-started viewer, or `ui_url`).
+
+### Client API
+
+| Call | What it does |
+|---|---|
+| `configure(endpoint=None, service_name=None, send_content=True, local_viewer=True, ui_url=None, quiet=False, trace_links=False)` | Sets up the OTLP exporter and the local viewer. Idempotent. |
+| `instrument_pydantic_ai()` | Turns on pydantic-ai instrumentation for all agents. |
+| `instrument_langchain()` | LangChain / LangGraph via OpenInference. |
+| `instrument_openai()` | OpenAI SDK via OpenInference. |
+| `with session("id"):` | Spans started inside carry `gen_ai.conversation.id` and `session.id`, so a chat groups into one session. |
+
+- **Never breaks your app**: if the viewer is down, export times out after 3 s, one
+  warning is logged, and your agent carries on.
+- **`send_content=False`** drops prompts, completions and tool data.
+- A missing optional package raises a clear `ImportError` that names what to install.
+
+Without the client you can point any OpenTelemetry exporter at the viewer:
+
+```sh
+export OTEL_EXPORTER_OTLP_ENDPOINT=http://localhost:4318
+export OTEL_EXPORTER_OTLP_PROTOCOL=http/protobuf
+```
+
+**Logfire vs openlogfire:** the same three-line shape and a printed link, but no account,
+token or project. It is plain OTLP/HTTP to a viewer on your machine (or one you host).
+
+## Optional: shared viewer in Docker
+
+Docker is not needed for local use. Use it when a team or a server should share one viewer.
+Point clients at it with `OPENLOGFIRE_ENDPOINT=http://<host>:4318` and
+`OPENLOGFIRE_UI_URL=http://<host>:8080` (a remote endpoint never starts a local viewer).
 
 ```sh
 docker run --rm \
@@ -32,74 +137,12 @@ docker run --rm \
   ghcr.io/ladkrish233/openlogfire:latest
 ```
 
-From a checkout you can also run `docker compose up`, or build the image yourself
-with `docker build -t openlogfire-viewer .`.
+The image `ghcr.io/ladkrish233/openlogfire:latest` is published as v0.1.0; it will be
+rebuilt from this single package on the next version tag. From a checkout you can also run
+`docker compose up`, or build it with `docker build -t openlogfire-viewer .`. Ports bind
+to `127.0.0.1` in the example and the UI has **no auth**; do not expose it to an untrusted
+network. If 8080 is taken, change the host side (for example `-p 127.0.0.1:8090:8080`).
 
-Open <http://localhost:8080>. Ports bind to `127.0.0.1` by default and the UI has
-**no auth**, so it is only reachable from your machine. If 8080 is taken, change
-the host side of the mapping (for example `-p 127.0.0.1:8090:8080`).
-
-### 2. Install the client
-
-```sh
-pip install openlogfire                   # the client
-pip install "openlogfire[langchain]"      # + OpenInference for LangChain / LangGraph
-pip install "openlogfire[openai]"         # + OpenInference for the OpenAI SDK
-```
-
-If `pip` is not found (common on Windows or in a venv without pip), run it
-through Python: `python -m pip install openlogfire`. With uv:
-`uv pip install openlogfire` or `uv add openlogfire`. Python 3.10 or newer.
-
-The base install pulls only the OpenTelemetry SDK and the OTLP/HTTP exporter.
-It does not pull the viewer's dependencies (FastAPI, uvicorn, Jinja2), and it
-does not install pydantic-ai: `instrument_pydantic_ai()` uses the one you already
-have.
-
-### 3. Add three lines to your agent
-
-Run your app as usual.
-
-```python
-import openlogfire
-openlogfire.configure()                 # like logfire.configure()
-openlogfire.instrument_pydantic_ai()    # like logfire.instrument_pydantic_ai()
-```
-
-For LangChain / LangGraph use `openlogfire.instrument_langchain()`, for the OpenAI
-SDK `openlogfire.instrument_openai()`.
-
-Run the agent, then refresh the viewer. Your runs appear in the list.
-
-### Client API
-
-| Call | What it does |
-|---|---|
-| `configure(endpoint=None, service_name=None, send_content=True)` | Sets up the OTLP exporter. Idempotent. |
-| `instrument_pydantic_ai()` | Turns on pydantic-ai instrumentation for all agents. |
-| `instrument_langchain()` | LangChain / LangGraph via OpenInference. |
-| `instrument_openai()` | OpenAI SDK via OpenInference. |
-| `with session("id"):` | Spans started inside carry `gen_ai.conversation.id` and `session.id`, so a chat groups into one session. |
-
-- **Endpoint**: the argument, else `OPENLOGFIRE_ENDPOINT`, else
-  `OTEL_EXPORTER_OTLP_ENDPOINT`, else `http://localhost:4318`. `/v1/traces` is
-  appended.
-- **Service name**: the argument, else `OTEL_SERVICE_NAME`, else the script name.
-- **Never breaks your app**: if the viewer is down, export times out after 3 s,
-  one warning is logged, and your agent carries on.
-- **`send_content=False`** drops prompts, completions and tool data.
-- A missing optional package raises a clear `ImportError` that names what to
-  install.
-
-Without the client you can point any OpenTelemetry exporter at the viewer:
-
-```sh
-export OTEL_EXPORTER_OTLP_ENDPOINT=http://localhost:4318
-export OTEL_EXPORTER_OTLP_PROTOCOL=http/protobuf
-```
-
-**Logfire vs openlogfire:** the same three-line shape, but no account, token or
-project. It is plain OTLP/HTTP to a viewer you host.
 
 ## What the UI shows
 
@@ -147,7 +190,7 @@ attribute is used when present).
 
 ## Viewer configuration
 
-All configuration is by environment variable (no config file).
+The viewer itself (`traceviewer serve`, the Docker image) is configured by environment variable (no config file). The auto-started local viewer sets the first three for you.
 
 | Variable | Default | Description |
 |---|---|---|
@@ -170,10 +213,11 @@ span.
 ## Layout
 
 ```
-.                 the viewer (package traceviewer; dist openlogfire-viewer, shipped as a Docker image)
-client/           the client library (dist and import name: openlogfire)
-tests/            viewer tests (client tests are in client/tests)
-docs/specs/v1.md  the v1 spec
+src/openlogfire/   the client + CLI (configure, instrument_*, local viewer lifecycle)
+src/traceviewer/   the viewer (OTLP ingest, SQLite store, UI)
+tests/             all tests
+pyproject.toml     one distribution: openlogfire (console scripts: openlogfire, traceviewer)
+docs/specs/v1.md   the v1 spec
 ```
 
 ## Development
@@ -181,20 +225,18 @@ docs/specs/v1.md  the v1 spec
 ```sh
 python -m venv .venv
 .venv/bin/pip install -r requirements-dev.txt      # Windows: .venv\Scripts\pip.exe
-.venv/bin/python -m pytest                         # viewer + client tests
+.venv/bin/python -m pytest
 ```
 
-Tests that need pydantic-ai or the OpenInference instrumentors skip when those
-packages are not installed.
-
-Run the viewer without Docker: `traceviewer serve` (or `traceviewer cleanup`).
+Tests that need pydantic-ai or the OpenInference instrumentors skip when those packages
+are not installed.
 
 ## Publishing
 
-- **Image**: built and pushed to GHCR on version tags
-  (`.github/workflows/publish.yml`), `linux/amd64` only. `v0.1.0` is published.
-- **Client**: published to PyPI as `openlogfire` (0.1.0). A fix needs a new version,
-  because PyPI does not allow re-uploading a version.
+- **PyPI**: `openlogfire` 0.2.0 is the single package (client + viewer). A fix needs a new
+  version, because PyPI does not allow re-uploading a version.
+- **Image**: built and pushed to GHCR on version tags (`.github/workflows/publish.yml`),
+  `linux/amd64` only. `v0.1.0` is published.
 
 ## License
 

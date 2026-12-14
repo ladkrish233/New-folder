@@ -3,13 +3,22 @@ requires = ["setuptools>=77"]
 build-backend = "setuptools.build_meta"
 
 [project]
-name = "openlogfire-viewer"
-version = "0.1.0"
-description = "openlogfire viewer: lightweight self-hosted OTLP trace viewer (Docker image, not on PyPI)"
+name = "openlogfire"
+version = "0.2.0"
+description = "Logfire-style tracing for AI agents: a one-line client plus a local OTLP trace viewer"
+readme = "README.md"
 requires-python = ">=3.12"
 license = "MIT"
 license-files = ["LICENSE"]
+keywords = ["opentelemetry", "tracing", "llm", "agents", "observability", "otlp"]
+classifiers = [
+    "Development Status :: 3 - Alpha",
+    "Programming Language :: Python :: 3",
+    "Topic :: System :: Monitoring",
+]
 dependencies = [
+    "opentelemetry-sdk",
+    "opentelemetry-exporter-otlp-proto-http",
     "fastapi",
     "uvicorn",
     "jinja2",
@@ -17,9 +26,16 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
+langchain = ["openinference-instrumentation-langchain"]
+openai = ["openinference-instrumentation-openai"]
 test = ["pytest", "httpx"]
 
+[project.urls]
+Homepage = "https://github.com/ladkrish233/openlogfire"
+Issues = "https://github.com/ladkrish233/openlogfire/issues"
+
 [project.scripts]
+openlogfire = "openlogfire.cli:main"
 traceviewer = "traceviewer.__main__:main"
 
 [tool.setuptools.packages.find]
@@ -29,6 +45,6 @@ where = ["src"]
 traceviewer = ["templates/*.html", "static/*"]
 
 [tool.pytest.ini_options]
-pythonpath = ["src", "client/src"]
-testpaths = ["tests", "client/tests"]
+pythonpath = ["src"]
+testpaths = ["tests"]
 addopts = "--import-mode=importlib"

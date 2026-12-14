@@ -62,8 +62,9 @@ def test_compose_mounts_data_volume_with_env_defaults():
 
 def test_readme_has_quickstart():
     readme = _read("README.md")
-    assert "docker run" in readme
+    assert "docker run" in readme and "Optional" in readme
     assert "docker compose" in readme or "docker-compose" in readme
+    assert "openlogfire viewer URL:" in readme
     assert "OTEL_EXPORTER_OTLP_ENDPOINT" in readme
     assert "http://localhost:4318" in readme
 
@@ -106,16 +107,24 @@ def test_runtime_requirements_are_pinned_and_exclude_test_tools():
     assert "-r requirements.txt" in dev and "pytest==" in dev and "httpx==" in dev
 
 
-def test_client_package_is_tiny_and_separate():
-    client = _read("client/pyproject.toml")
-    assert 'name = "openlogfire"' in client
-    deps = client.split("dependencies = [", 1)[1].split("]", 1)[0]
-    assert "opentelemetry-sdk" in deps and "opentelemetry-exporter-otlp-proto-http" in deps
-    for heavy in ("fastapi", "uvicorn", "jinja2", "opentelemetry-proto", "pydantic-ai"):
-        assert heavy not in deps
-    assert "pydantic-ai" not in client.split("[project.optional-dependencies]", 1)[1]
-    assert (ROOT / "client/src/openlogfire/__init__.py").is_file()
-    assert 'name = "openlogfire-viewer"' in _read("pyproject.toml")
+def test_single_dist_bundles_client_and_viewer():
+    py = _read("pyproject.toml")
+    assert 'name = "openlogfire"' in py and 'version = "0.2.0"' in py
+    deps = py.split("dependencies = [", 1)[1].split("]", 1)[0]
+    for dep in ("opentelemetry-sdk", "opentelemetry-exporter-otlp-proto-http", "fastapi", "uvicorn", "jinja2",
+                "opentelemetry-proto"):
+        assert dep in deps
+    assert "pydantic-ai" not in py.split("[project.optional-dependencies]", 1)[1]
+    assert 'openlogfire = "openlogfire.cli:main"' in py and 'traceviewer = "traceviewer.__main__:main"' in py
+    assert "langchain" in py and "openai" in py
+    assert (ROOT / "src/openlogfire/__init__.py").is_file() and (ROOT / "src/traceviewer/__init__.py").is_file()
+    assert not (ROOT / "client").exists()
+
+
+def test_docker_context_still_installs_the_dist():
+    dockerfile = _read("Dockerfile")
+    assert "COPY pyproject.toml" in dockerfile and "COPY src" in dockerfile and "--no-deps" in dockerfile
+    assert "opentelemetry-sdk" not in _read("requirements.txt")  # image pins only what the viewer needs
 
 
 def test_names_use_openlogfire():

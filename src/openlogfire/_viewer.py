@@ -1,0 +1,162 @@
+"""Local viewer lifecycle: spawn a detached `traceviewer serve`, reuse it, find it, stop it. Stdlib only."""
+
+from __future__ import annotations
+
+import contextlib
+import json
+import os
+import signal
+import socket
+import subprocess
+import sys
+import time
+import urllib.request
+from pathlib import Path
+from typing import Any
+from urllib.parse import urlparse
+
+DEFAULT_INGEST_PORT = 4318
+DEFAULT_UI_PORT = 8765  # not 8080: too commonly taken
+_LOCAL_HOSTS = ("localhost", "127.0.0.1", "::1")
+
+
+def is_windows() -> bool:
+    return sys.platform == "win32"
+
+
+def is_local(endpoint: str) -> bool:
+    return (urlparse(endpoint).hostname or "") in _LOCAL_HOSTS
+
+
+def data_dir() -> Path:
+    """Per-user data dir; created on demand. Falls back to ~/.openlogfire when the XDG-style path is unwritable."""
+    if is_windows():
+        base = Path(os.environ.get("LOCALAPPDATA") or Path.home() / "AppData" / "Local") / "openlogfire"
+    else:
+        base = Path.home() / ".local" / "share" / "openlogfire"
+    return base
+
+
+def _dir() -> Path:
+    d = data_dir()
+    try:
+        d.mkdir(parents=True, exist_ok=True)
+    except OSError:
+        d = Path.home() / ".openlogfire"
+        d.mkdir(parents=True, exist_ok=True)
+    return d
+
+
+def read_state() -> dict[str, Any] | None:
+    try:
+        return json.loads((data_dir() / "state.json").read_text())
+    except (OSError, ValueError):
+        return None
+
+
+def write_state(state: dict[str, Any]) -> None:
+    (_dir() / "state.json").write_text(json.dumps(state))
+
+
+def clear_state() -> None:
+    with contextlib.suppress(OSError):
+        (data_dir() / "state.json").unlink()
+
+
+def port_open(host: str, port: int) -> bool:
+    try:
+        with socket.create_connection((host, port), timeout=0.3):
+            return True
+    except OSError:
+        return False
+
+
+def _bindable(port: int) -> bool:
+    with socket.socket() as s:
+        try:
+            s.bind(("127.0.0.1", port))
+            return True
+        except OSError:
+            return False
+
+
+def pick_ui_port(start: int = DEFAULT_UI_PORT) -> int:
+    """OPENLOGFIRE_UI_PORT, else the first bindable port from `start` (default 8765)."""
+    if os.environ.get("OPENLOGFIRE_UI_PORT"):
+        return int(os.environ["OPENLOGFIRE_UI_PORT"])
+    return next((p for p in range(start, start + 21) if _bindable(p)), start)
+
+
+def healthz_pid(ui_port: int) -> int | None:
+    """pid reported by an openlogfire viewer's /healthz on that port, else None (down or not ours)."""
+    try:
+        with urllib.request.urlopen(f"http://127.0.0.1:{ui_port}/healthz", timeout=0.5) as r:
+            body = json.loads(r.read())
+        return int(body["pid"]) if body.get("service") == "traceviewer" else None
+    except Exception:
+        return None
+
+
+def wait_healthy(state: dict[str, Any], timeout: float = 3.0) -> bool:
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        if healthz_pid(state["ui_port"]) == state["pid"]:
+            return True
+        time.sleep(0.1)
+    return False
+
+
+def detach_kwargs() -> dict[str, Any]:
+    """Popen kwargs that let the child outlive this process (untested on a real Windows host)."""
+    if is_windows():
+        return {"creationflags": subprocess.DETACHED_PROCESS | subprocess.CREATE_NEW_PROCESS_GROUP
+                | subprocess.CREATE_NO_WINDOW}
+    return {"start_new_session": True}
+
+
+def ui_url(state: dict[str, Any]) -> str:
+    return f"http://127.0.0.1:{state['ui_port']}"
+
+
+def ensure_viewer(endpoint: str) -> str | None:
+    """UI url of a healthy local viewer, spawning a detached one if needed. None when not applicable or failed.
+
+    Never raises. Spawns only for a loopback endpoint whose ingest port nobody is listening on.
+    """
+    try:
+        if not is_local(endpoint) or urlparse(endpoint).port is None:
+            return None
+        state = read_state()
+        if state and healthz_pid(state["ui_port"]) == state["pid"]:
+            return ui_url(state)
+        host, port = urlparse(endpoint).hostname or "127.0.0.1", urlparse(endpoint).port
+        host = "::1" if host == "::1" else "127.0.0.1"
+        if port_open(host, port):  # a viewer (Docker, other) or something else already ingests here
+            return None
+        ui_port = pick_ui_port()
+        db = _dir() / "traces.db"
+        env = {**os.environ, "OTLP_LISTEN_ADDR": f"{host}:{port}", "UI_LISTEN_ADDR": f"127.0.0.1:{ui_port}",
+               "DB_PATH": str(db)}
+        with open(_dir() / "viewer.log", "ab") as log:
+            proc = subprocess.Popen([sys.executable, "-m", "traceviewer", "serve"], env=env, stdin=subprocess.DEVNULL,
+                                    stdout=log, stderr=subprocess.STDOUT, close_fds=True, **detach_kwargs())
+        state = {"pid": proc.pid, "ingest_port": port, "ui_port": ui_port, "db_path": str(db)}
+        write_state(state)
+        return ui_url(state) if wait_healthy(state) else None
+    except Exception:
+        return None
+
+
+def stop_viewer() -> str:
+    """'stopped' | 'not-running' | 'not-ours'. Kills only a pid whose /healthz reports that same pid. DB stays."""
+    state = read_state()
+    if not state:
+        return "not-running"
+    if healthz_pid(state["ui_port"]) != state["pid"]:
+        return "not-ours"
+    os.kill(state["pid"], signal.SIGTERM)
+    deadline = time.monotonic() + 5
+    while time.monotonic() < deadline and healthz_pid(state["ui_port"]) is not None:
+        time.sleep(0.1)
+    clear_state()
+    return "stopped"

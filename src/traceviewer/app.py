@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import logging
+import os
 import queue
 from contextlib import asynccontextmanager
 
@@ -99,8 +100,9 @@ def create_app(config: Config | None = None, store: Store | None = None,
     app.mount("/static", ui_static, name="static")
 
     @app.get("/healthz")
-    def healthz() -> dict[str, str]:
-        return {"status": "ok"}
+    def healthz() -> dict[str, str | int]:
+        # service+pid let `openlogfire stop/status` confirm a pid is really this viewer
+        return {"status": "ok", "service": "traceviewer", "pid": os.getpid()}
 
     logger.info("traceviewer UI configured for %s", config.ui_listen_addr)
     return app
