@@ -7,8 +7,8 @@
 <div class="tiles">
   <div class="tile"><span>Traces</span><b>{{ d.tiles.traces }}</b></div>
   <div class="tile"><span>Error spans</span><b class="{{ 'err' if d.tiles.errors }}">{{ d.tiles.errors }}</b></div>
-  <div class="tile"><span>Latency p50</span><b>{{ (d.tiles.p50_ms|string ~ ' ms') if d.tiles.p50_ms else '-' }}</b></div>
-  <div class="tile"><span>Latency p95</span><b>{{ (d.tiles.p95_ms|string ~ ' ms') if d.tiles.p95_ms else '-' }}</b></div>
+  <div class="tile"><span>Latency p50</span><b>{{ (d.tiles.p50_ms|int|string ~ ' ms') if d.tiles.p50_ms else '-' }}</b></div>
+  <div class="tile"><span>Latency p95</span><b>{{ (d.tiles.p95_ms|int|string ~ ' ms') if d.tiles.p95_ms else '-' }}</b></div>
   <div class="tile"><span>Tokens</span><b>{{ d.tiles.tokens }}</b></div>
   <div class="tile"><span>Cost</span><b>${{ '%.4f'|format(d.tiles.cost) }}</b></div></div>
 <p class="muted small">Latency is the upper edge of the histogram bucket that holds the percentile.</p>
@@ -36,8 +36,8 @@
 <div><h2>Top tools</h2><table class="grid"><thead><tr><th>Tool</th><th class="r">Calls</th><th class="r">Errors</th></tr></thead><tbody>
 {% for t in d.tools %}<tr><td>{{ t.tool }}</td><td class="r">{{ t.calls }}</td><td class="r{{ ' err' if t.errors }}">{{ t.errors }}</td></tr>
 {% else %}<tr><td colspan="3" class="muted">No tool calls.</td></tr>{% endfor %}</tbody></table></div>
-<div><h2>Top users</h2><table class="grid"><thead><tr><th>User</th><th class="r">Traces</th><th class="r">Errors</th></tr></thead><tbody>
-{% for u in d.users %}<tr><td><a href="{{ base }}/?all=1&amp;user={{ u.user_id|urlencode }}{% if scope.token %}&amp;token={{ scope.token }}{% endif %}">{{ u.user_id }}</a></td><td class="r">{{ u.traces }}</td><td class="r{{ ' err' if u.errors }}">{{ u.errors }}</td></tr>
+<div><h2>Top users</h2><table class="grid"><thead><tr><th>User</th><th class="r">Spans</th><th class="r">Errors</th></tr></thead><tbody>
+{% for u in d.users %}<tr><td><a href="{{ base }}/?all=1&amp;user={{ u.user_id|urlencode }}{% if scope.token %}&amp;token={{ scope.token }}{% endif %}">{{ u.user_id }}</a></td><td class="r">{{ u.spans }}</td><td class="r{{ ' err' if u.errors }}">{{ u.errors }}</td></tr>
 {% else %}<tr><td colspan="3" class="muted">No users. Set <code>user.id</code> on a span.</td></tr>{% endfor %}</tbody></table></div>
 {% if d.scores %}<div><h2>Scores</h2><table class="grid"><thead><tr><th>Name</th><th class="r">Count</th><th class="r">Mean</th></tr></thead><tbody>
 {% for s in d.scores %}<tr><td>{{ s.name }}</td><td class="r">{{ s.count }}</td><td class="r">{{ '%.2f'|format(s.mean) if s.mean is not none else '-' }}</td></tr>{% endfor %}</tbody></table></div>{% endif %}

@@ -44,7 +44,7 @@ def store(tmp_path):
 
 def test_create_validates_and_names_are_unique_per_project(store):
     d = datasets.create(store, 1, " evals ", "desc")
-    assert d["name"] == "evals" and d["items"] == 0
+    assert d["name"] == "evals" and d["item_count"] == 0
     with pytest.raises(datasets.DatasetError):
         datasets.create(store, 1, "evals")
     assert datasets.create(store, 2, "evals")["id"] != d["id"]  # another project may reuse the name
@@ -166,11 +166,11 @@ def test_api_dataset_lifecycle(world):
     it = r.json()
     assert world.m.post(f"{base}/items", json={"input": {"q": 1}, "expected_output": "x"}).status_code == 201
     got = world.v.get(base).json()  # viewers read
-    assert got["dataset"]["items"] == 2 and len(got["items"]) == 2
+    assert got["dataset"]["item_count"] == 2 and len(got["items"]) == 2
     assert world.m.patch(f"{base}/items/{it['id']}", json={"expected_output": "better"}).json()["expected_output"] == "better"
     assert world.m.patch(f"{base}/items/{it['id']}", json={}).status_code == 422
     assert world.m.delete(f"{base}/items/{it['id']}").status_code == 204
-    assert [d["items"] for d in world.v.get(f"{A}/api/datasets").json()] == [1]
+    assert [d["item_count"] for d in world.v.get(f"{A}/api/datasets").json()] == [1]
     assert world.m.delete(base).status_code == 403  # deleting a dataset needs admin
     assert world.a.delete(base).status_code == 204 and world.a.get(base).status_code == 404
 
@@ -232,7 +232,7 @@ def test_idor_datasets_and_items(world):
     assert done["status"] == "error" and world.a.get(f"{A}/api/jobs/{job['id']}/result").status_code in (404, 409)
     # nothing of bob's changed
     got = world.b.get(f"{B}/api/datasets/{ds['id']}").json()
-    assert got["items"][0]["input"] == "classified" and got["dataset"]["items"] == 1
+    assert got["items"][0]["input"] == "classified" and got["dataset"]["item_count"] == 1
     # a trace of bob's cannot be captured into alice's dataset
     assert world.a.post(f"{mine_base}/items", json={"trace_id": tid(5)}).status_code == 404
 
@@ -287,4 +287,5 @@ def test_empty_states_and_nav(world):
     html = world.a.get(f"{A}/datasets").text
     assert "No datasets yet" in html and f'href="{A}/datasets"' in html
     d = datasets.create(world.store, world.pa, "empty-set")
-    assert "No items yet" in world.a.get(f"{A}/datasets/{d['id']}").text
+    page = world.a.get(f"{A}/datasets/{d['id']}").text
+    assert "No items yet" in page and "0 items" in page

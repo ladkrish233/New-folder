@@ -65,8 +65,8 @@ Not done: scores in the hourly rollups (a scan of the small `score` table is che
 `/o/<org>/p/<project>/dashboard?range=24h|7d|30d`: traces, error spans, latency p50/p95 (upper edge of the histogram
 bucket), tokens and cost, charts over time (traces + errors, latency, tokens per model) as inline SVG, tables for
 models, top tools, top users and scores. It reads `rollup_hourly` and `rollup_tool` only. Caveats: "errors" counts
-error *spans*; per-user numbers come from spans that carry the user attribute, so user cost is only what those spans
-carry (the Users page, from `trace_summary`, has whole-trace cost).
+error *spans*; the top-users table counts spans that carry the user attribute (the rollup has no per-trace user), so it is
+spans, not traces, and has no cost (the Users page, from `trace_summary`, has whole-trace cost).
 
 ## 5. Datasets
 

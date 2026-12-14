@@ -1,7 +1,7 @@
 {% extends "base.html" %}{% block title %}{{ ds.name }} - Datasets{% endblock %}
 {% block body %}<section class="pane">
 <p><a href="{{ base }}/datasets{{ tq }}">&larr; Datasets</a></p>
-<div class="dhead"><h1>{{ ds.name }}</h1><span class="muted">{{ ds.items }} item{{ '' if ds.items == 1 else 's' }}</span><span class="grow"></span>
+<div class="dhead"><h1>{{ ds.name }}</h1><span class="muted">{{ ds.item_count }} item{{ '' if ds.item_count == 1 else 's' }}</span><span class="grow"></span>
   <a class="btnlink" href="{{ base }}/api/datasets/{{ ds.id }}/export?format=json{% if scope.token %}&amp;token={{ scope.token }}{% endif %}">Export JSON</a>
   <a class="btnlink" href="{{ base }}/api/datasets/{{ ds.id }}/export?format=csv{% if scope.token %}&amp;token={{ scope.token }}{% endif %}">Export CSV</a>
   {% if can_admin %}<form method="post" action="{{ base }}/datasets/{{ ds.id }}/delete" class="inline" data-confirm="Delete dataset {{ ds.name }} and its items?"><input type="hidden" name="csrf" value="{{ csrf }}"><button class="danger" type="submit">Delete</button></form>{% endif %}</div>

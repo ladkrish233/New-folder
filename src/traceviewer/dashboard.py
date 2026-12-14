@@ -75,8 +75,8 @@ def build(store, project_id: int, rng: str = "24h", now: float | None = None) ->
     for p in store.metrics(project_id, lo, hi, ("user",), step):
         u = p["group"]["user"]
         if u:
-            d = users.setdefault(u, {"user_id": u, "traces": 0, "errors": 0})
-            d["traces"] += p["traces"]
+            d = users.setdefault(u, {"user_id": u, "spans": 0, "errors": 0})
+            d["spans"] += p["spans"]
             d["errors"] += p["errors"]
     done = sum(series[t]["traces"] for t in series)
     tin, tout = sum(p["tokens_in"] for p in series.values()), sum(p["tokens_out"] for p in series.values())
@@ -87,6 +87,6 @@ def build(store, project_id: int, rng: str = "24h", now: float | None = None) ->
                   "p50_ms": rollup._quantile(total_hist, 0.5), "p95_ms": rollup._quantile(total_hist, 0.95)},
         "bars": bars, "peak": peak, "lat": {"p50": _line(p50, lpeak), "p95": _line(p95, lpeak), "peak": lpeak},
         "mpeak": mpeak, "models": models, "tools": store.tool_metrics(project_id, lo, hi, TOP),
-        "users": sorted(users.values(), key=lambda d: (-d["traces"], d["user_id"]))[:TOP],
+        "users": sorted(users.values(), key=lambda d: (-d["spans"], d["user_id"]))[:TOP],
         "scores": store.score_summary(project_id, lo, hi), "x": [fmt(lo), fmt((lo + hi) // 2), fmt(hi - step)],
     }

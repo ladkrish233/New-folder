@@ -61,7 +61,7 @@ def create(store: Store, project_id: int, name, description="") -> dict:
 
 def get(store: Store, project_id: int, dataset_id: int) -> dict | None:
     with store.catalog() as c:
-        r = c.execute("SELECT d.id, d.name, d.description, d.created_at, (SELECT COUNT(*) FROM dataset_items i WHERE i.dataset_id = d.id) AS items "
+        r = c.execute("SELECT d.id, d.name, d.description, d.created_at, (SELECT COUNT(*) FROM dataset_items i WHERE i.dataset_id = d.id) AS item_count "
                       "FROM datasets d WHERE d.id = ? AND d.project_id = ?", (dataset_id, project_id)).fetchone()
     return dict(r) if r else None
 
@@ -69,7 +69,7 @@ def get(store: Store, project_id: int, dataset_id: int) -> dict | None:
 def list_all(store: Store, project_id: int) -> list[dict]:
     with store.catalog() as c:
         return [dict(r) for r in c.execute(
-            "SELECT d.id, d.name, d.description, d.created_at, (SELECT COUNT(*) FROM dataset_items i WHERE i.dataset_id = d.id) AS items "
+            "SELECT d.id, d.name, d.description, d.created_at, (SELECT COUNT(*) FROM dataset_items i WHERE i.dataset_id = d.id) AS item_count "
             "FROM datasets d WHERE d.project_id = ? ORDER BY d.name", (project_id,))]
 
 

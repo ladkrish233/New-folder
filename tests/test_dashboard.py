@@ -60,7 +60,7 @@ def test_dashboard_numbers_24h(store):
     assert t["p50_ms"] == 500 and t["p95_ms"] == 5000  # upper edge of the histogram bucket
     assert {m["model"]: (m["tokens_in"], m["tokens_out"], m["cost"]) for m in d["models"]} == {"gpt-4o": (2000, 1000, 0.5), "gpt-4.1": (1000, 500, 0.25)}
     assert [(x["tool"], x["calls"], x["errors"]) for x in d["tools"]] == [("lookup", 2, 1), ("search", 1, 0)]
-    assert [(u["user_id"], u["traces"]) for u in d["users"]] == [("ann", 2), ("bob", 1)]
+    assert [(u["user_id"], u["spans"]) for u in d["users"]] == [("ann", 2), ("bob", 1)]
     assert len(d["bars"]) == 24 and sum(b["n"] for b in d["bars"]) == 3
     assert d["lat"]["p50"] and d["lat"]["p95"]
 

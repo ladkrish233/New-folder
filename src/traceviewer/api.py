@@ -357,7 +357,7 @@ def export_dataset(ds_id: int, format: str = "json", store: Store = Depends(get_
     ds = _found(datasets.get(store, scope.project_id, ds_id))
     if format not in _MEDIA:
         raise HTTPException(422, "format must be json or csv")
-    if ds["items"] > DIRECT_EXPORT_MAX:
+    if ds["item_count"] > DIRECT_EXPORT_MAX:
         raise HTTPException(409, f"more than {DIRECT_EXPORT_MAX} items: POST /api/jobs with kind export_dataset and download the result")
     out = io.StringIO()
     _ds(datasets.export, store, scope.project_id, ds_id, format, out)

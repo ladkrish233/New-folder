@@ -2,7 +2,7 @@
 {% block body %}<section class="pane">
 <h1>Datasets</h1>
 <table class="grid"><thead><tr><th>Name</th><th>Description</th><th class="r">Items</th><th>Created</th></tr></thead><tbody>
-{% for d in datasets %}<tr><td><a href="{{ base }}/datasets/{{ d.id }}{{ tq }}">{{ d.name }}</a></td><td class="muted">{{ d.description }}</td><td class="r">{{ d.items }}</td><td>{{ (d.created_at * 1000000000)|when }}</td></tr>
+{% for d in datasets %}<tr><td><a href="{{ base }}/datasets/{{ d.id }}{{ tq }}">{{ d.name }}</a></td><td class="muted">{{ d.description }}</td><td class="r">{{ d.item_count }}</td><td>{{ (d.created_at * 1000000000)|when }}</td></tr>
 {% else %}<tr><td colspan="4" class="muted">No datasets yet. Create one, then add traces or spans from the trace page.</td></tr>{% endfor %}</tbody></table>
 {% if can_write %}<h2>New dataset</h2>
 <form method="post" action="{{ base }}/datasets{{ tq }}" class="row-form"><input type="hidden" name="csrf" value="{{ csrf }}">
