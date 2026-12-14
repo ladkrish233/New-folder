@@ -1,0 +1,36 @@
+{% extends "base.html" %}{% block title %}Alerts - {{ scope.project_name }}{% endblock %}
+{% block body %}<section class="pane">
+<h1>Alerts</h1>
+<p class="muted small">Rules read the hourly rollups, so windows are whole hours. A rule that holds fires once, then stays quiet for its cooldown.</p>
+{% if secret %}<div class="reveal" role="status"><b>Signing secret. Copy it now, it is not shown again.</b><div class="code"><pre id="code-secret">{{ secret }}</pre><button type="button" class="copy" data-copy-target="code-secret">Copy</button></div>
+<p class="muted small">Each delivery carries <code>X-OpenLogfire-Timestamp</code> and <code>X-OpenLogfire-Signature: sha256=HMAC(secret, "&lt;timestamp&gt;.&lt;body&gt;")</code>.</p></div>{% endif %}
+<table class="grid"><thead><tr><th>Rule</th><th>Condition</th><th class="r">Window</th><th class="r">Cooldown</th><th>Last fired</th><th></th></tr></thead><tbody>
+{% for r in rules %}<tr><td>{{ r.name }}</td><td class="mono">{{ r.metric }} {{ r.op }} {{ r.threshold }}</td><td class="r">{{ r.window_s // 3600 }}h</td><td class="r">{{ r.cooldown_s // 3600 }}h</td>
+<td>{% if r.last_fired_at %}{{ (r.last_fired_at * 1000000000)|when }} ({{ '%.4g'|format(r.last_value) }}){% else %}never{% endif %}</td>
+<td class="r">{% if can_admin %}<form method="post" action="{{ base }}/alerts/{{ r.id }}/delete{{ tq }}" class="inline" data-confirm="Delete rule {{ r.name }}?"><input type="hidden" name="csrf" value="{{ csrf }}"><button class="danger" type="submit">Delete</button></form>{% endif %}</td></tr>
+{% else %}<tr><td colspan="6" class="muted">No rules yet.</td></tr>{% endfor %}</tbody></table>
+{% if can_admin %}<h2>New rule</h2>
+<form method="post" action="{{ base }}/alerts{{ tq }}" class="row-form"><input type="hidden" name="csrf" value="{{ csrf }}">
+<label>Name<input name="name" required maxlength="100" placeholder="error spike"></label>
+<label>Metric<select name="metric">{% for m, d in metrics.items() %}<option value="{{ m }}" title="{{ d }}">{{ m }}</option>{% endfor %}</select></label>
+<label>Fires when<select name="op"><option value="&gt;">above</option><option value="&lt;">below</option></select></label>
+<label>Threshold<input name="threshold" required size="8"></label><label>Window (hours)<input name="window_h" value="1" size="4"></label><label>Cooldown (hours)<input name="cooldown_h" value="1" size="4"></label>
+<button class="primary" type="submit">Create rule</button></form>{% endif %}
+
+<h2>Webhooks</h2>
+<table class="grid"><thead><tr><th>Name</th><th>URL</th><th></th></tr></thead><tbody>
+{% for h in hooks %}<tr><td>{{ h.name }}</td><td class="mono">{{ h.url }}</td><td class="r">{% if can_admin %}
+<form method="post" action="{{ base }}/webhooks/{{ h.id }}/test{{ tq }}" class="inline"><input type="hidden" name="csrf" value="{{ csrf }}"><button type="submit">Test webhook</button></form>
+<form method="post" action="{{ base }}/webhooks/{{ h.id }}/delete{{ tq }}" class="inline" data-confirm="Delete webhook {{ h.name }}?"><input type="hidden" name="csrf" value="{{ csrf }}"><button class="danger" type="submit">Delete</button></form>{% endif %}</td></tr>
+{% else %}<tr><td colspan="3" class="muted">No webhooks. A firing rule with no webhook is only recorded on the rule.</td></tr>{% endfor %}</tbody></table>
+{% if can_admin %}<form method="post" action="{{ base }}/webhooks{{ tq }}" class="row-form"><input type="hidden" name="csrf" value="{{ csrf }}">
+<label>Name<input name="name" required maxlength="100" placeholder="slack"></label><label>URL<input name="url" type="url" required size="48" placeholder="https://hooks.slack.com/services/..."></label>
+<button class="primary" type="submit">Add webhook</button></form>
+<p class="muted small">The body is JSON with a top-level <code>text</code>, so a Slack incoming-webhook URL works as is. Targets in link-local / metadata ranges are refused.</p>{% endif %}
+
+<h2>Delivery log</h2>
+<table class="grid"><thead><tr><th>When</th><th>Webhook</th><th>Event</th><th>Status</th><th class="r">Attempts</th><th>Detail</th></tr></thead><tbody>
+{% for d in deliveries %}<tr><td>{{ (d.created_at * 1000000000)|when }}</td><td>{{ d.webhook or '(deleted)' }}</td><td class="mono">{{ d.event }}</td><td>{{ d.status }}{% if d.http_status %} ({{ d.http_status }}){% endif %}</td><td class="r">{{ d.attempts }}</td>
+<td class="muted">{{ d.error or '' }}{% if d.status == 'pending' %} next try {{ (d.next_attempt_at * 1000000000)|when }}{% endif %}</td></tr>
+{% else %}<tr><td colspan="6" class="muted">Nothing delivered yet.</td></tr>{% endfor %}</tbody></table>
+</section>{% endblock %}

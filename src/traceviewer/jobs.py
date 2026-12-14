@@ -115,8 +115,21 @@ def purge_jobs(store, ttl_s: int, now: float | None = None) -> int:
     return len(rows)
 
 
+def _validate_eval(params: dict) -> dict:
+    from . import evals
+
+    return evals.validate_run(params)
+
+
+def _run_eval(*a) -> None:
+    from . import evals
+
+    evals.run(*a)
+
+
 KINDS: dict[str, tuple[Callable, Callable]] = {"export_traces": (validate_export, export_traces),
-                                               "export_dataset": (validate_dataset_export, export_dataset)}
+                                               "export_dataset": (validate_dataset_export, export_dataset),
+                                               "run_eval": (_validate_eval, _run_eval)}
 
 
 class JobRunner:

@@ -1,0 +1,72 @@
+# Alerts and webhooks
+
+A **rule** compares one metric over a trailing window with a threshold and fires to the project's **webhooks**.
+Everything is per project, under `/o/<org>/p/<project>/alerts` (UI) and `<base>/api/alerts`, `/webhooks`,
+`/webhook-deliveries`. Admins manage rules and webhooks; anyone who can read the project sees them (the signing secret
+is shown only once, when the webhook is created).
+
+| metric | value |
+|---|---|
+| `error_rate` | failed spans / spans (0-1); no spans, no value, no alert |
+| `p95_latency_ms` | p95 of root-span latency, as the upper edge of its histogram bucket (the open top bucket reads 60001) |
+| `cost` | summed cost |
+| `trace_count` | traces (a `<` rule on it is a "no traffic" alert) |
+
+`op` is `>` or `<`. `window_s` is 3600 to 604800 and **hour-aligned**: rules read the hourly rollups, never span rows,
+so a 1 h window means "the current hour and the one before it", not an exact sliding hour. `cooldown_s` (0 to 30 days)
+is the minimum time between two firings of one rule.
+
+## Scheduler
+
+One daemon thread in the viewer process (`SCHEDULER_INTERVAL_S`, default 30, `0` = off) does three things per tick:
+evaluates rules, makes the webhook delivery attempts that are due, and submits eval runs ([evals.md](evals.md)). All
+state is in the catalog, so a restart loses nothing; a pending delivery is attempted on the next tick. A failing step
+is logged and the others still run. Several viewer processes on one database would each evaluate (and could double
+fire); run one.
+
+## Delivery
+
+Body (generic JSON that is also Slack-compatible, because of the top-level `text`):
+
+```json
+{"event": "alert.fired", "text": "[openlogfire] Alert 'error spike' fired in acme/app: error_rate = 0.5 (rule: > 0.2 over 1h)",
+ "fired_at": 1765000000, "value": 0.5,
+ "rule": {"id": 1, "name": "error spike", "metric": "error_rate", "op": ">", "threshold": 0.2, "window_s": 3600},
+ "project": {"org": "acme", "slug": "app"}}
+```
+
+Headers: `X-OpenLogfire-Event`, `X-OpenLogfire-Delivery`, `X-OpenLogfire-Timestamp`, and
+`X-OpenLogfire-Signature: sha256=<hex>` = HMAC-SHA256 of `"<timestamp>.<body>"` with the webhook's secret. A receiver
+should recompute it over the raw body and reject old timestamps.
+
+Verify in Python:
+
+```python
+import hashlib, hmac
+def ok(secret, headers, body: bytes) -> bool:
+    want = "sha256=" + hmac.new(secret.encode(), headers["X-OpenLogfire-Timestamp"].encode() + b"." + body, hashlib.sha256).hexdigest()
+    return hmac.compare_digest(want, headers["X-OpenLogfire-Signature"])
+```
+
+**Retries:** a network error, HTTP 5xx, 408, 425 or 429 is retried after 30 s, 2 min and 8 min (4 attempts in all).
+Other 4xx and refused targets fail at once. Every attempt updates the delivery log in the UI (status, HTTP code,
+attempts, error, next try). **Test webhook** sends one immediate `webhook.test` delivery with no retries and shows it
+in the same log.
+
+The signing secret must be known to the sender, so it is stored in the catalog as plain text (same trust level as the
+database file) and returned once at creation. Delete and recreate a webhook to rotate it.
+
+## Outbound request guard
+
+Webhooks, the eval judge and OIDC discovery all go through one guard (`traceviewer/netguard.py`):
+
+* only `http(s)`, no credentials in the URL, **redirects are never followed**;
+* **always blocked:** link-local (`169.254.0.0/16`, `fe80::/10`, so the cloud metadata address), the Alibaba and AWS-IPv6
+  metadata addresses, unspecified and multicast addresses, including IPv4-mapped forms;
+* the check runs on every address a host resolves to **at connect time** (and the connection is made to the checked
+  address), so DNS rebinding cannot swap one in; no HTTP proxy is used;
+* `OPENLOGFIRE_OUTBOUND_ALLOW=host1,*.example.org`: only these hosts may be called;
+* `OPENLOGFIRE_OUTBOUND_BLOCK_PRIVATE=1`: also block loopback and private ranges (recommended on a shared server;
+  off by default so a self-hosted model server on the LAN works).
+
+A webhook URL is checked when it is created and again on every attempt.
