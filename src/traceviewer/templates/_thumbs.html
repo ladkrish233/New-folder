@@ -1,0 +1,3 @@
+{% if can_write %}<form method="post" action="{{ base }}/traces/{{ tid }}/scores{{ tq }}" class="thumbs"><input type="hidden" name="csrf" value="{{ csrf }}">
+  {% if tsp %}<input type="hidden" name="span_id" value="{{ tsp }}">{% endif %}<span class="muted">Was this good?</span>
+  <button name="thumb" value="up" title="Thumbs up" aria-label="Thumbs up">&#128077;</button><button name="thumb" value="down" title="Thumbs down" aria-label="Thumbs down">&#128078;</button></form>{% endif %}

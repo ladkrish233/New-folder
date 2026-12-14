@@ -254,6 +254,25 @@ def resolve_scope(request: Request) -> Scope:
     return scope
 
 
+def writer_scope(request: Request) -> Scope:
+    """resolve_scope for API writes (member or above). Also accepts the project's own write token, which an
+    instrumented app already holds: it may write to that project only (a path naming another project is a 404)."""
+    a, token = get_auth(request), bearer(request.headers)
+    if a.local or not token or token_kind(token) != "write":
+        scope = resolve_scope(request)
+    else:
+        row = a.accounts.lookup_token(token, "write")
+        if row is None:
+            raise HTTPException(401, "invalid token")
+        p, org = a.accounts.project_by_id(row["project_id"]), a.accounts.org_by_id(row["org_id"])
+        pp = request.path_params
+        if (pp.get("org") and pp["org"] != org["slug"]) or (pp.get("project") and pp["project"] != p["slug"]):
+            raise HTTPException(404, "not found")
+        request.state.scope = scope = Scope(p["id"], p["slug"], p["name"], org["id"], org["slug"], org["name"], "member", None, None)
+    need(scope, "member")
+    return scope
+
+
 def ui_scope(request: Request) -> Scope:
     """resolve_scope for pages: bare legacy URLs (/, /traces/...) redirect into a project first."""
     a = get_auth(request)

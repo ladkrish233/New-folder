@@ -1,0 +1,14 @@
+<section class="scores" aria-label="Scores">
+  {% include "_thumbs.html" %}
+  <ul class="slist">{% for s in scores %}<li><b>{{ s.name }}</b> {{ s.label if s.data_type == 'categorical' else ('yes' if s.value == 1 and s.data_type == 'boolean' else 'no' if s.data_type == 'boolean' else s.value) }}
+    <span class="muted">{{ s.source }}{% if s.author %} &middot; {{ s.author }}{% endif %}{% if s.span_id %} &middot; span <a class="mono" href="{{ base }}/traces/{{ tid }}/spans/{{ s.span_id }}{{ tq }}">&hellip;{{ s.span_id[-6:] }}</a>{% endif %}</span>
+    {% if s.comment %}<span class="cm">{{ s.comment }}</span>{% endif %}
+    {% if can_write %}<form method="post" action="{{ base }}/traces/{{ tid }}/scores/{{ s.id }}/delete{{ tq }}" class="inline"><input type="hidden" name="csrf" value="{{ csrf }}"><button class="linkbtn" aria-label="Delete score">&times;</button></form>{% endif %}</li>
+  {% else %}<li class="muted">No scores yet.</li>{% endfor %}</ul>
+  {% if can_write %}<details class="addscore"><summary>Add score</summary>
+    <form method="post" action="{{ base }}/traces/{{ tid }}/scores{{ tq }}" class="row-form"><input type="hidden" name="csrf" value="{{ csrf }}">
+      <label>Name<input name="name" maxlength="100" required placeholder="correctness"></label>
+      <label>Type<select name="data_type"><option value="numeric">numeric</option><option value="boolean">boolean</option><option value="categorical">categorical</option></select></label>
+      <label>Value<input name="value" placeholder="0.8, true or false"></label><label>Label<input name="label" placeholder="categorical only"></label>
+      <label>Comment<input name="comment" maxlength="2000"></label><button type="submit">Save</button></form></details>{% endif %}
+</section>

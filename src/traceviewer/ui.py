@@ -11,16 +11,17 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 from fastapi import APIRouter, Depends, HTTPException, Request
-from fastapi.responses import HTMLResponse
+from fastapi.responses import HTMLResponse, RedirectResponse
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 
 from . import identity
 from .agentrun import _val, agent_name, conversation, flat_record, is_agent_span, is_noise, pair_tool_call, service_stats, usage
 from .api import _hex, get_store
-from .auth import Scope, current_user, get_auth, ui_scope
+from .auth import Scope, current_user, get_auth, need, read_form, ui_scope
 from .models import Span, TraceFilter
 from .store import Store
+from .tenancy import role_at_least
 
 HERE = Path(__file__).parent
 def _nav(request: Request) -> dict:
@@ -30,7 +31,7 @@ def _nav(request: Request) -> dict:
     scope, org = getattr(st, "scope", None), getattr(st, "org", None)
     user = current_user(request) if not a.local else None
     nav = {"auth_local": a.local, "user": user, "csrf": a.csrf_token(request), "base": scope.base if scope else "",
-           "tq": scope.tq if scope else "", "scope": scope, "org": org or scope, "orgs": [], "projects": []}
+           "tq": scope.tq if scope else "", "scope": scope, "can_write": bool(scope and role_at_least(scope.role, "member")), "org": org or scope, "orgs": [], "projects": []}
     if scope and scope.token:  # read-token (embed) view: no switchers, no way out of the project
         return nav
     try:
@@ -152,8 +153,45 @@ def trace_detail(request: Request, trace_id: str, theme: str = "", all: int = 0,
     rows, total = _rows(spans, bool(all))
     runs = [r["span"] for r in rows if r["span"].operation_name == "invoke_agent"]
     return templates.TemplateResponse(request, "trace.html", {
-        "trace_id": trace_id, "ident": identity.trace_meta(spans), "auto": runs[0].span_id.hex() if len(runs) == 1 else "", "groups": [_group(rows, total, spans)], "n": len(rows), "total_ns": total,
+        "trace_id": trace_id, "ident": identity.trace_meta(spans), "scores": store.list_scores(scope.project_id, _hex(trace_id)), "auto": runs[0].span_id.hex() if len(runs) == 1 else "", "groups": [_group(rows, total, spans)], "n": len(rows), "total_ns": total,
         "theme": _theme(theme), "expand": True, "poll": False})
+
+
+def _form_score(data: dict, who: str) -> dict:
+    """Score fields from the thumbs buttons or the add-score form."""
+    thumb = data.get("thumb")
+    if thumb in ("up", "down"):
+        return dict(name="feedback", data_type="boolean", value=thumb == "up", source="ui", author=who)
+    dt = data.get("data_type", "")
+    raw = data.get("value", "")
+    try:
+        value = (raw == "true") if dt == "boolean" else float(raw) if dt == "numeric" else None
+    except ValueError:
+        raise HTTPException(422, "value must be a number") from None
+    return dict(name=data.get("name"), data_type=dt, value=value, label=data.get("label"), comment=data.get("comment") or None, source="ui", author=who)
+
+
+@router.post("/traces/{trace_id}/scores")
+async def add_score_form(request: Request, trace_id: str, store: Store = Depends(get_store), scope: Scope = Depends(ui_scope)):
+    need(scope, "member")
+    data = await read_form(request)
+    sp = _hex(data["span_id"]) if data.get("span_id") else None
+    try:
+        got = store.add_score(scope.project_id, _hex(trace_id), span_id=sp, **_form_score(data, scope.user["email"] if scope.user else "local"))
+    except ValueError as e:
+        raise HTTPException(422, str(e)) from None
+    if got is None:
+        raise HTTPException(404, "trace not found")
+    return RedirectResponse(f"{scope.base}/traces/{trace_id}{scope.tq}", 303)
+
+
+@router.post("/traces/{trace_id}/scores/{score_id}/delete")
+async def delete_score_form(request: Request, trace_id: str, score_id: int, store: Store = Depends(get_store), scope: Scope = Depends(ui_scope)):
+    need(scope, "member")
+    await read_form(request)
+    if not store.delete_score(scope.project_id, _hex(trace_id), score_id):
+        raise HTTPException(404, "score not found")
+    return RedirectResponse(f"{scope.base}/traces/{trace_id}{scope.tq}", 303)
 
 
 @router.get("/sessions/{session_id}/embed", response_class=HTMLResponse)

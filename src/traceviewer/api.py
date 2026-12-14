@@ -10,7 +10,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from fastapi.responses import FileResponse
 from pydantic import BaseModel
 
-from .auth import Scope, resolve_scope
+from .auth import Scope, resolve_scope, writer_scope
 from .models import SessionSummary, Span, TraceFilter, TraceSummary
 from .store import Store
 
@@ -199,6 +199,51 @@ def list_users(store: Store = Depends(get_store), scope: Scope = Depends(resolve
     return [UserOut(**u) for u in store.list_users(scope.project_id, limit)]
 
 
+async def json_body(request: Request) -> dict:
+    """The JSON object a write sends. Requiring the JSON content type also keeps cross-site form posts out."""
+    if request.headers.get("content-type", "").split(";")[0].strip().lower() != "application/json":
+        raise HTTPException(415, "send application/json")
+    try:
+        body = await request.json()
+    except ValueError:
+        raise HTTPException(400, "invalid JSON") from None
+    if not isinstance(body, dict):
+        raise HTTPException(422, "body must be a JSON object")
+    return body
+
+
+def author_of(scope: Scope) -> str | None:
+    return scope.user["email"] if scope.user else None
+
+
+@router.post("/traces/{trace_id}/scores", status_code=201)
+async def add_score(trace_id: str, request: Request, store: Store = Depends(get_store), scope: Scope = Depends(writer_scope)) -> dict:
+    """Attach a score (numeric, boolean or categorical) to a trace, or to one span with ``span_id``."""
+    body = await json_body(request)
+    span = _hex(body["span_id"]) if isinstance(body.get("span_id"), str) else None
+    if body.get("source", "api") not in ("api", "eval"):
+        raise HTTPException(422, "source must be api or eval")
+    try:
+        score = store.add_score(scope.project_id, _hex(trace_id), body.get("name"), body.get("data_type"), body.get("value"), body.get("label"),
+                                body.get("comment"), body.get("source", "api"), author_of(scope), span)
+    except ValueError as e:
+        raise HTTPException(422, str(e)) from None
+    if score is None:
+        raise HTTPException(404, "trace or span not found")
+    return score
+
+
+@router.get("/traces/{trace_id}/scores")
+def list_scores(trace_id: str, store: Store = Depends(get_store), scope: Scope = Depends(resolve_scope)) -> list[dict]:
+    return store.list_scores(scope.project_id, _hex(trace_id))
+
+
+@router.delete("/traces/{trace_id}/scores/{score_id}", status_code=204)
+def delete_score(trace_id: str, score_id: int, store: Store = Depends(get_store), scope: Scope = Depends(writer_scope)) -> None:
+    if not store.delete_score(scope.project_id, _hex(trace_id), score_id):
+        raise HTTPException(404, "score not found")
+
+
 @router.get("/traces/{trace_id}", response_model=TraceDetail)
 def get_trace(trace_id: str, store: Store = Depends(get_store), scope: Scope = Depends(resolve_scope)) -> TraceDetail:
     tid = _hex(trace_id)
@@ -292,13 +337,8 @@ def get_jobs(request: Request, store: Store = Depends(get_store)):
 async def create_job(request: Request, scope: Scope = Depends(resolve_scope), jobs=Depends(get_jobs)) -> dict:
     from .jobs import BadJob
 
-    if request.headers.get("content-type", "").split(";")[0].strip().lower() != "application/json":
-        raise HTTPException(415, "send application/json")  # also keeps cross-site form posts out
-    try:
-        body = await request.json()
-    except ValueError:
-        raise HTTPException(400, "invalid JSON") from None
-    if not isinstance(body, dict) or not isinstance(body.get("kind"), str) or not isinstance(body.get("params", {}), dict):
+    body = await json_body(request)
+    if not isinstance(body.get("kind"), str) or not isinstance(body.get("params", {}), dict):
         raise HTTPException(422, 'body must be {"kind": "export_traces", "params": {...}}')
     try:
         return jobs.submit(body["kind"], scope.project_id, body.get("params", {}))
