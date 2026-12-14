@@ -91,3 +91,16 @@ def test_span_page_exception_and_raw_attrs(client):
 def test_static_served(client):
     assert client.get("/static/app.js").status_code == 200
     assert client.get("/static/app.css").status_code == 200
+
+
+def test_span_fragment_has_no_page_chrome(client):
+    r = client.get(f"/traces/{tid(1).hex()}/spans/{sid(2).hex()}/fragment")
+    assert r.status_code == 200
+    assert "gpt-x" in r.text and "hi there" in r.text and "<html" not in r.text
+    assert client.get(f"/traces/{tid(1).hex()}/spans/{sid(9).hex()}/fragment").status_code == 404
+
+
+def test_trace_page_has_side_panel(client):
+    html = client.get(f"/traces/{tid(1).hex()}").text
+    assert 'id="panel"' in html and 'id="handle"' in html and 'role="separator"' in html
+    assert f'data-fragment="/traces/{tid(1).hex()}/spans/{sid(2).hex()}/fragment"' in html

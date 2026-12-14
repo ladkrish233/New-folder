@@ -116,8 +116,7 @@ def _view(content: dict, name: str | None, attrs: dict) -> dict:
     return out
 
 
-@router.get("/traces/{trace_id}/spans/{span_id}", response_class=HTMLResponse)
-def span_detail(request: Request, trace_id: str, span_id: str, store: Store = Depends(get_store)):
+def _span_ctx(trace_id: str, span_id: str, store: Store) -> dict:
     sid = _hex(span_id)
     tid = _hex(trace_id)
     span = next((s for s in store.get_trace(tid) if s.span_id == sid), None)
@@ -129,7 +128,17 @@ def span_detail(request: Request, trace_id: str, span_id: str, store: Store = De
     content = _loads(raw)
     content = _view(content, span.name, attrs) if isinstance(content, dict) else ({"raw": raw} if raw else {})
     exc = {k: attrs.get(f"exception.{k}") for k in ("type", "message", "stacktrace")}
-    return templates.TemplateResponse(request, "span.html", {
+    return {
         "trace_id": trace_id, "span": span, "content": content,
         "exc": exc if any(exc.values()) else None,
-        "attrs": json.dumps(attrs, indent=2, default=str) if attrs else (span.attributes or "")})
+        "attrs": json.dumps(attrs, indent=2, default=str) if attrs else (span.attributes or "")}
+
+
+@router.get("/traces/{trace_id}/spans/{span_id}", response_class=HTMLResponse)
+def span_detail(request: Request, trace_id: str, span_id: str, store: Store = Depends(get_store)):
+    return templates.TemplateResponse(request, "span.html", _span_ctx(trace_id, span_id, store))
+
+
+@router.get("/traces/{trace_id}/spans/{span_id}/fragment", response_class=HTMLResponse)
+def span_fragment(request: Request, trace_id: str, span_id: str, store: Store = Depends(get_store)):
+    return templates.TemplateResponse(request, "span_fragment.html", _span_ctx(trace_id, span_id, store))
