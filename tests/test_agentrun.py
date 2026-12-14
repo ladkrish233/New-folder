@@ -115,3 +115,8 @@ def test_usage_prefers_aggregated_on_agent_and_sums_cost_per_model():
     assert (u["input"], u["output"], u["cache_read"], u["thinking"]) == (32, 7, 20, 3)
     assert u["cost"] == 0.75
     assert u["models"] == [{"model": "m1", "calls": 2, "input": 15, "output": 3, "cost": 0.75}]
+
+
+def test_final_result_not_repeated_when_the_last_assistant_text_already_has_it():
+    cards = conversation(json.dumps(MSGS), final="30 days")  # MSGS ends with "30 days."
+    assert [c["kind"] for c in cards].count("assistant") == 1

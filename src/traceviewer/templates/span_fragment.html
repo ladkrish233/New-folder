@@ -9,7 +9,7 @@
 {% set sid = span.span_id|hexid %}{% set tid = span.trace_id|hexid %}
 {% if is_agent %}{% set m = metrics %}<p class="runline"><span class="mono">{{ span.model or (m.models[0].model if m.models else "model unknown") }}</span>
   <span>&#8599;{{ m.input if m.input is not none else "-" }} &#8601;{{ m.output if m.output is not none else "-" }}</span>
-  <span>{{ ('$%.4f'|format(m.cost)) if m.cost is not none else "no cost" }}</span><span>{{ dur_ns|dur }}</span></p>{% endif %}
+  {% if m.cost is not none %}<span>${{ '%.4f'|format(m.cost) }}</span>{% endif %}<span>{{ dur_ns|dur }}</span></p>{% endif %}
 {% if tool %}<div class="toolp">
 <h2>Arguments</h2>{% if tool.args is none %}<p class="empty">No arguments recorded.</p>{% else %}{{ tree(tool.args, false, 1) }}{% endif %}
 <h2>Result</h2>{% if tool.result is none %}<p class="empty">No result recorded.</p>{% else %}{{ resultview(tool.result) }}{% endif %}

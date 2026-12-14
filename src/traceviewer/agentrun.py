@@ -64,7 +64,7 @@ def conversation(all_messages: Any, system: Any = None, final: Any = None) -> li
                 cards.append({"kind": "tool", "name": p.get("name") or "tool", "args": None,
                               "result": _val(p.get("result")), "has_result": True})
     final_text = _text(final) if final else ""
-    if final_text and not (cards and cards[-1]["kind"] == "assistant" and cards[-1]["text"] == final_text):
+    if final_text and not (cards and cards[-1]["kind"] == "assistant" and final_text in cards[-1]["text"]):
         cards.append({"kind": "assistant", "text": final_text})
     return cards
 

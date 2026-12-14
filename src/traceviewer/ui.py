@@ -123,7 +123,7 @@ def _group(rows: list[dict], total: int, spans) -> dict:
 
 def _sub(s) -> str | None:
     """Muted text after the span name: the model for llm spans."""
-    if s.semantic_kind == "llm":
+    if s.semantic_kind == "llm" and s.model and s.model not in (s.name or ""):  # the name already says it
         return s.model
     return None
 
