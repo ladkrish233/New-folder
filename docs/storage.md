@@ -57,8 +57,13 @@ ingest. Nothing is `ATTACH`ed: every query runs per file and results are merged 
   size. Row-level deletes happen only for the month the cutoff falls inside, and for non-error traces
   while error traces are still being kept; they run in 400-trace transactions with pauses, so the writer
   is never locked for long.
-- `MAX_BYTES` drops the oldest idle shards until the total fits.
-- A separate `cleanup` process will not drop a shard written in the last 5 minutes.
+- `MAX_BYTES` drops the oldest shards that were not written in the last 5 minutes until the total fits; if every
+  shard is being written it trims the oldest traces of the oldest one instead (short transactions again).
+- Retention may run in another process (`traceviewer cleanup`) while the viewer is up: a writer checks the
+  inode of its cached connection before each batch, so if its shard was dropped under it, it starts a fresh
+  shard instead of writing into a deleted file.
+- Retention follows when a trace *happened* (its start time), not when it arrived. Backfilled old data is
+  removed by the next run.
 - Rollups are dropped with their shard; row-level deletes do not touch them (use `rebuild-rollups` to
   recompute from what is left).
 
