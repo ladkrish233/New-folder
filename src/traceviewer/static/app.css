@@ -185,3 +185,14 @@ table.grid .r{text-align:right}
 .scores{padding:2px 16px 8px;display:flex;flex-wrap:wrap;gap:6px 16px;align-items:center;flex:none}.thumbs{display:flex;align-items:center;gap:6px;margin:0 0 6px}.thumbs button{height:26px;padding:0 8px}
 .slist{list-style:none;margin:0;padding:0;display:flex;flex-wrap:wrap;gap:4px 14px}.slist li{display:flex;gap:6px;align-items:center}.slist .cm{color:var(--muted);font-style:italic}
 .addscore summary{cursor:pointer;color:var(--muted)}.addscore .row-form{margin-top:6px}
+/* dashboard */
+.dash{max-width:1100px}.dhead{display:flex;align-items:center;gap:16px;flex-wrap:wrap;margin-bottom:12px}.dhead h1{margin:0}
+nav.seg{display:flex;border:1px solid var(--line2);border-radius:8px;overflow:hidden}nav.seg a{padding:5px 12px}nav.seg a[aria-current=page]{background:var(--sel);font-weight:600}
+.tiles{display:grid;grid-template-columns:repeat(auto-fit,minmax(130px,1fr));gap:10px;margin:8px 0}.tile{border:1px solid var(--line);border-radius:8px;padding:10px 12px;display:flex;flex-direction:column;gap:2px}.tile span{color:var(--muted);font-size:12px}.tile b{font-size:20px;font-weight:600}
+.charts{display:grid;grid-template-columns:repeat(auto-fit,minmax(300px,1fr));gap:16px;margin:14px 0}figure{margin:0}figcaption{font-weight:600;margin-bottom:4px}
+svg.chart{width:100%;height:120px;display:block;border-bottom:1px solid var(--line2)}svg.chart .base{stroke:var(--line2);stroke-width:1}
+.ln{fill:none;stroke-width:2;vector-effect:non-scaling-stroke}.dot{stroke:none}
+.c0{stroke:hsl(215 70% var(--l));fill:hsl(215 70% var(--l));background:hsl(215 70% var(--l))}.c1{stroke:hsl(28 80% var(--l));fill:hsl(28 80% var(--l));background:hsl(28 80% var(--l))}
+.c2{stroke:hsl(150 55% var(--l));fill:hsl(150 55% var(--l));background:hsl(150 55% var(--l))}.c3{stroke:hsl(290 50% var(--l));fill:hsl(290 50% var(--l));background:hsl(290 50% var(--l))}.c4{stroke:hsl(350 65% var(--l));fill:hsl(350 65% var(--l));background:hsl(350 65% var(--l))}
+.ln.c0,.ln.c1,.ln.c2,.ln.c3,.ln.c4{fill:none}.legend{font-weight:400;margin-left:10px;color:var(--muted)}.legend i,.sw{display:inline-block;width:10px;height:10px;border-radius:2px;margin-right:4px}
+.axis{display:flex;justify-content:space-between;font:10px var(--mono);color:var(--muted);padding-top:2px}.tables{display:grid;grid-template-columns:repeat(auto-fit,minmax(280px,1fr));gap:18px}.small{font-size:12px}

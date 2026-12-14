@@ -15,7 +15,7 @@ from fastapi.responses import HTMLResponse, RedirectResponse
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 
-from . import identity
+from . import dashboard, identity
 from .agentrun import _val, agent_name, conversation, flat_record, is_agent_span, is_noise, pair_tool_call, service_stats, usage
 from .api import _hex, get_store
 from .auth import Scope, current_user, get_auth, need, read_form, ui_scope
@@ -137,6 +137,15 @@ def trace_list(request: Request, theme: str = "", all: int = 0, store: Store = D
     if flash:
         resp.delete_cookie("olf_flash", path="/")
     return resp
+
+
+@router.get("/dashboard", response_class=HTMLResponse)
+def dashboard_page(request: Request, range: str = "24h", theme: str = "", store: Store = Depends(get_store), scope: Scope = Depends(ui_scope)):
+    try:
+        d = dashboard.build(store, scope.project_id, range)
+    except ValueError as e:
+        raise HTTPException(422, str(e)) from None
+    return templates.TemplateResponse(request, "dashboard.html", {"d": d, "theme": _theme(theme)})
 
 
 @router.get("/users", response_class=HTMLResponse)
