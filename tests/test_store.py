@@ -282,7 +282,9 @@ def test_cleanup_max_bytes_trims_oldest_first(tmp_path):
         # one month, one shard that is still "being written": rows are trimmed oldest first (random text: incompressible)
         import random
         rnd = random.Random(1)
-        store.upsert_spans(1, [make_span(trace_id=_tid(i), span_id=_sid(i), start_ns=i * 1000,
+        import time
+        now = time.time_ns()  # the current month: live data, so rows are trimmed rather than the shard dropped
+        store.upsert_spans(1, [make_span(trace_id=_tid(i), span_id=_sid(i), start_ns=now - (11 - i) * 1000,
                                          content="".join(rnd.choices("abcdefghij0123456789", k=50_000))) for i in range(1, 11)])
         cap = store._total_bytes() // 2
         assert store.cleanup(max_bytes=cap) > 0

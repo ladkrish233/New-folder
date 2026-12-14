@@ -759,23 +759,25 @@ class Store:
         return total
 
     def _enforce_max_bytes(self, max_bytes: int, min_idle_s: float) -> int:
+        """Drop the oldest shards that are not live (live = current or previous month AND written within
+        ``min_idle_s``) until the total fits. If only live shards remain, trim the oldest traces of the oldest."""
         removed = 0
+        live_from = add_months(month_of_ns(time.time_ns()), -1)
         while self._total_bytes() > max_bytes:
             parts = sorted(self.partitions(), key=lambda p: (p["month"], p["project_id"]))
             if not parts:
                 break
-            victim = next((p for p in parts if self._idle(p["path"], min_idle_s)), None)
+            victim = next((p for p in parts if p["month"] < live_from or self._idle(p["path"], min_idle_s)), None)
             if victim is not None:
                 removed += self._drop_shard(victim["project_id"], victim["month"])
                 continue
-            # every shard is being written: trim the oldest traces of the oldest one, a few at a time, until it fits
             p = parts[0]
             conn = POOL.reader(p["path"])
             n_traces = conn.execute("SELECT COUNT(*) FROM trace_summary").fetchone()[0] if conn is not None else 0
-            budget = max(self._used(conn) - (self._total_bytes() - max_bytes), 0) if conn is not None else 0
-            n = self._delete_rows(p["project_id"], p["month"], "1", (), vacuum=False,
-                                  chunk=max(1, min(200, n_traces // 20)), budget_bytes=budget)
-            removed += n
-            if n == 0:
-                break
+            if n_traces == 0:
+                removed += self._drop_shard(p["project_id"], p["month"])
+                continue
+            budget = max(self._used(conn) - (self._total_bytes() - max_bytes), 0)
+            removed += self._delete_rows(p["project_id"], p["month"], "1", (), vacuum=False,
+                                         chunk=max(1, min(200, n_traces // 20)), budget_bytes=budget)
         return removed

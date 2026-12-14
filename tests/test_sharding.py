@@ -158,10 +158,11 @@ def test_max_bytes_drops_oldest_shards(store, tmp_path):
 
 def test_max_bytes_trims_rows_instead_of_dropping_a_shard_being_written(store, tmp_path):
     rnd = random.Random(5)
-    store.upsert_spans(1, [sp(i, 1, T0 + i * 1000, content="".join(rnd.choices("abcdefghijklmnop", k=300_000))) for i in range(1, 9)])
+    now = time.time_ns()  # the current month: live data
+    store.upsert_spans(1, [sp(i, 1, now - (9 - i) * 1000, content="".join(rnd.choices("abcdefghijklmnop", k=300_000))) for i in range(1, 9)])
     cap = store._total_bytes() // 2
     assert store.cleanup(max_bytes=cap) > 0  # default min_idle_s=300: the shard was just written
-    assert shard_files(tmp_path) == ["2023-11.db"]
+    assert shard_files(tmp_path) == [month_of_ns(now) + ".db"]
     left = [t.trace_id for t in store.list_traces(1)]
     assert left and (8).to_bytes(16, "big") in left and (1).to_bytes(16, "big") not in left and store._total_bytes() <= cap
 
