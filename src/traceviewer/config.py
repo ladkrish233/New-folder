@@ -11,6 +11,8 @@ DEFAULT_OTLP_LISTEN_ADDR = ":4318"
 DEFAULT_UI_LISTEN_ADDR = ":8080"
 DEFAULT_DB_PATH = "/data/traces.db"
 DEV_FALLBACK_DB_PATH = "traces.db"
+DEFAULT_MAX_REQUEST_BYTES = 64 * 1024 * 1024
+DEFAULT_INGEST_QUEUE_SIZE = 1000
 
 
 def _parse_listen_addr(addr: str) -> tuple[str, int]:
@@ -42,6 +44,8 @@ class Config:
     db_path: str = DEFAULT_DB_PATH
     retention_days: int | None = None
     max_bytes: int | None = None
+    max_request_bytes: int = DEFAULT_MAX_REQUEST_BYTES
+    ingest_queue_size: int = DEFAULT_INGEST_QUEUE_SIZE
 
     @property
     def otlp_host(self) -> str:
@@ -70,4 +74,6 @@ def load_config(env: Mapping[str, str] | None = None) -> Config:
         db_path=env.get("DB_PATH") or _default_db_path(),
         retention_days=_optional_int(env, "RETENTION_DAYS"),
         max_bytes=_optional_int(env, "MAX_BYTES"),
+        max_request_bytes=_optional_int(env, "MAX_REQUEST_BYTES") or DEFAULT_MAX_REQUEST_BYTES,
+        ingest_queue_size=_optional_int(env, "INGEST_QUEUE_SIZE") or DEFAULT_INGEST_QUEUE_SIZE,
     )
