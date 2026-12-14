@@ -1,6 +1,6 @@
 {% extends "base.html" %}{% block title %}Traces{% endblock %}
 {% block body %}
-<form method="get" action="/" id="filters">
+<div class="bar-filters"><form method="get" action="/" id="filters">
   <label>Service <input name="service" value="{{ form.service }}"></label>
   <label>Span name <input name="q" value="{{ form.q }}"></label>
   <label>From (ns) <input name="start_ns" value="{{ form.start_ns }}"></label>
@@ -9,8 +9,8 @@
   <button>Filter</button>
   <label><input type="checkbox" id="poll"> Auto-refresh</label>
   <a href="" onclick="location.reload();return false">Refresh</a>
-</form>
-<table><thead><tr><th>Root</th><th>Service</th><th>Start (ns)</th><th>Duration</th><th>Spans</th><th>Errors</th></tr></thead>
+</form></div>
+<table class="list"><thead><tr><th>Root</th><th>Service</th><th>Start (ns)</th><th>Duration</th><th>Spans</th><th>Errors</th></tr></thead>
 <tbody>{% for t in traces %}
 <tr><td><a href="/traces/{{ t.trace_id|hexid }}">{{ t.root_name or "(no root)" }}</a></td>
 <td>{{ t.service_name or "-" }}</td><td>{{ t.start_ns if t.start_ns is not none else "-" }}</td>

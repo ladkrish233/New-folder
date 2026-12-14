@@ -1,4 +1,4 @@
-// Expand/collapse of the span tree, and optional list auto-refresh.
+// Span tree expand/collapse, side panel, list auto-refresh.
 document.querySelectorAll(".toggle").forEach(function (btn) {
   btn.addEventListener("click", function () {
     var row = btn.closest(".row"), collapsed = btn.textContent === "-";
@@ -14,3 +14,53 @@ document.querySelectorAll(".toggle").forEach(function (btn) {
 });
 var poll = document.getElementById("poll");
 if (poll) setInterval(function () { if (poll.checked) location.reload(); }, 5000);
+
+var frame = document.getElementById("frame");
+if (frame) (function () {
+  var panel = document.getElementById("panel"), pane = document.getElementById("pane"),
+      handle = document.getElementById("handle"), KEY = "tv.panelW", MIN = 300, token = 0;
+  var clamp = function (w) { return Math.max(MIN, Math.min(w, innerWidth * 0.7)); };
+  var saved = null;
+  try { saved = parseFloat(localStorage.getItem(KEY)); } catch (e) {}
+  var width = clamp(saved > 0 ? saved : innerWidth * 0.45);
+  var apply = function () { frame.style.setProperty("--panel-w", width + "px"); handle.style.left = (innerWidth - width - 4) + "px"; };
+  apply();
+  addEventListener("resize", function () { width = clamp(width); apply(); });
+  function setOpen(open) {
+    frame.classList.add("animating");
+    frame.toggleAttribute("data-open", open);
+    setTimeout(function () { frame.classList.remove("animating"); }, 320);
+    if (!open) document.querySelectorAll(".row.selected").forEach(function (r) { r.classList.remove("selected"); });
+  }
+  function show(a) {
+    var my = ++token;
+    document.querySelectorAll(".row.selected").forEach(function (r) { r.classList.remove("selected"); });
+    a.closest(".row").classList.add("selected");
+    pane.innerHTML = '<div class="empty">Loading...</div>';
+    setOpen(true);
+    fetch(a.dataset.fragment).then(function (r) { if (!r.ok) throw 0; return r.text(); })
+      .then(function (h) { if (my === token) pane.innerHTML = h; })
+      .catch(function () { if (my === token) pane.innerHTML = '<div class="empty">Could not load span.</div>'; });
+  }
+  document.getElementById("tree").addEventListener("click", function (e) {
+    var a = e.target.closest("a.spanlink");
+    if (!a || e.metaKey || e.ctrlKey || e.shiftKey || e.button) return; // keep open-in-new-tab working
+    e.preventDefault(); show(a);
+  });
+  document.getElementById("close").addEventListener("click", function () { setOpen(false); });
+  addEventListener("keydown", function (e) { if (e.key === "Escape") setOpen(false); });
+  var drag = null, raf = 0;
+  handle.addEventListener("pointerdown", function (e) {
+    drag = { x: e.clientX, w: width }; handle.setPointerCapture(e.pointerId); frame.classList.add("dragging");
+  });
+  handle.addEventListener("pointermove", function (e) {
+    if (!drag) return;
+    var x = e.clientX; cancelAnimationFrame(raf);
+    raf = requestAnimationFrame(function () { width = clamp(drag.w - (x - drag.x)); apply(); });
+  });
+  function end() {
+    if (!drag) return; drag = null; frame.classList.remove("dragging");
+    try { localStorage.setItem(KEY, String(width)); } catch (e) {}
+  }
+  handle.addEventListener("pointerup", end); handle.addEventListener("pointercancel", end);
+})();
