@@ -1,0 +1,15 @@
+{% extends "base.html" %}{% block title %}Trace {{ trace_id }}{% endblock %}
+{% block body %}
+<p><a href="/">&larr; traces</a> &middot; {{ rows|length }} spans &middot; {{ total_ns|ms }}</p>
+<div id="tree">
+{% for r in rows %}{% set s = r.span %}
+<div class="row" data-id="{{ s.span_id|hexid }}" {% if r.parent %}data-parent="{{ r.parent|hexid }}"{% endif %}
+     data-error="{{ 'true' if s.error else 'false' }}" style="--depth:{{ r.depth }}">
+  <span class="label">{% if r.has_kids %}<button class="toggle" aria-label="toggle">-</button>{% endif %}
+    <a href="/traces/{{ trace_id }}/spans/{{ s.span_id|hexid }}">{{ s.name or "(unnamed)" }}</a>
+    {% if s.error %}<span class="flag">ERROR</span>{% endif %}</span>
+  <span class="dur">{{ ((s.end_ns - s.start_ns) if s.end_ns is not none and s.start_ns is not none else none)|ms }}</span>
+  <span class="track"><span class="bar" style="left:{{ '%.2f'|format(r.left) }}%;width:{{ '%.2f'|format(r.width) }}%"></span></span>
+</div>{% endfor %}
+</div>
+{% endblock %}
