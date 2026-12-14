@@ -46,6 +46,7 @@ class Config:
     max_bytes: int | None = None
     max_request_bytes: int = DEFAULT_MAX_REQUEST_BYTES
     ingest_queue_size: int = DEFAULT_INGEST_QUEUE_SIZE
+    embed_origins: tuple[str, ...] = ()
 
     @property
     def otlp_host(self) -> str:
@@ -76,4 +77,5 @@ def load_config(env: Mapping[str, str] | None = None) -> Config:
         max_bytes=_optional_int(env, "MAX_BYTES"),
         max_request_bytes=_optional_int(env, "MAX_REQUEST_BYTES") or DEFAULT_MAX_REQUEST_BYTES,
         ingest_queue_size=_optional_int(env, "INGEST_QUEUE_SIZE") or DEFAULT_INGEST_QUEUE_SIZE,
+        embed_origins=tuple(env.get("EMBED_ORIGINS", "").replace(",", " ").split()),
     )

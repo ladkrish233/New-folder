@@ -15,7 +15,7 @@ document.querySelectorAll(".toggle").forEach(function (btn) {
 // Trajectory view: view switch, turn/step collapse, toolbar toggles.
 (function () {
   var views = document.getElementById("views");
-  if (!views) return;
+  if (!views || !document.getElementById("trajectory")) return;
   document.querySelectorAll("[data-set-view]").forEach(function (b) {
     b.addEventListener("click", function () {
       views.dataset.view = b.dataset.setView;
@@ -88,4 +88,43 @@ if (frame) (function () {
     try { localStorage.setItem(KEY, String(width)); } catch (e) {}
   }
   handle.addEventListener("pointerup", end); handle.addEventListener("pointercancel", end);
+})();
+
+// Embedded session page: refresh in place so collapsed turns, selection and scroll survive.
+(function () {
+  var traj = document.getElementById("trajectory"), empty = document.getElementById("empty");
+  if (!traj && !empty) return;
+  var collapsed = function () {
+    var out = [];
+    document.querySelectorAll(".turn").forEach(function (t, i) {
+      if (t.hasAttribute("data-collapsed")) out.push("t" + i);
+      t.querySelectorAll(".step").forEach(function (s, j) { if (s.hasAttribute("data-collapsed")) out.push("t" + i + "s" + j); });
+    });
+    return out;
+  };
+  var busy = false;
+  setInterval(function () {
+    if (document.hidden || busy) return;
+    busy = true;
+    fetch(location.href, { cache: "no-store" }).then(function (r) { return r.ok ? r.text() : Promise.reject(); }).then(function (h) {
+      var next = new DOMParser().parseFromString(h, "text/html"), nt = next.getElementById("turns");
+      if (!traj) { if (nt) location.reload(); return; }
+      var cur = document.getElementById("turns");
+      if (!nt || nt.innerHTML === cur.innerHTML) return;
+      var host = traj.closest(".center"), atEnd = host.scrollHeight - host.scrollTop - host.clientHeight < 40;
+      var keep = collapsed(), sel = document.querySelector(".cell.selected, .turn-open.selected");
+      var selId = sel && (sel.dataset.id || (sel.getAttribute("href") || ""));
+      cur.innerHTML = nt.innerHTML;
+      document.querySelectorAll(".turn").forEach(function (t, i) {
+        var flip = function (el, k) { if (keep.indexOf(k) >= 0) { el.setAttribute("data-collapsed", ""); el.firstElementChild.setAttribute("aria-expanded", "false"); } };
+        flip(t, "t" + i);
+        t.querySelectorAll(".step").forEach(function (s, j) { flip(s, "t" + i + "s" + j); });
+      });
+      if (selId) document.querySelectorAll(".cell, .turn-open").forEach(function (c) {
+        if ((c.dataset.id || c.getAttribute("href")) === selId) c.classList.add("selected");
+      });
+      if (atEnd) host.scrollTop = host.scrollHeight;
+      var meta = next.querySelector(".meta"); if (meta) document.querySelector(".meta").textContent = meta.textContent;
+    }).catch(function () {}).then(function () { busy = false; });
+  }, 3000);
 })();

@@ -43,10 +43,31 @@ def trace_list(request: Request, store: Store = Depends(get_store), service: str
 
 @router.get("/traces/{trace_id}", response_class=HTMLResponse)
 def trace_detail(request: Request, trace_id: str, store: Store = Depends(get_store)):
-    tid = _hex(trace_id)
-    spans = store.get_trace(tid)
+    spans = store.get_trace(_hex(trace_id))
     if not spans:
         raise HTTPException(404, "trace not found")
+    rows, total = _rows(spans)
+    return templates.TemplateResponse(request, "trace.html", {
+        "trace_id": trace_id, "rows": rows, "total_ns": total, "spans": spans,
+        "turns": _turns(rows)})
+
+
+@router.get("/sessions/{session_id}/embed", response_class=HTMLResponse)
+def session_embed(request: Request, session_id: str, theme: str = "",
+                  store: Store = Depends(get_store)):
+    """Trajectory of every trace of one session, for an iframe: no chrome, polled by the page."""
+    rows: list[dict] = []
+    for t in store.get_session(session_id):  # start order, so turns read oldest first
+        rows += _rows(store.get_trace(t.trace_id))[0]
+    origins = request.app.state.config.embed_origins
+    resp = templates.TemplateResponse(request, "embed.html", {
+        "session_id": session_id, "turns": _turns(rows), "n": len(rows),
+        "theme": theme if theme in ("dark", "light") else ""})
+    resp.headers["Content-Security-Policy"] = "frame-ancestors " + (" ".join(origins) or "'none'")
+    return resp
+
+
+def _rows(spans) -> tuple[list[dict], int]:
     t0 = min((s.start_ns for s in spans if s.start_ns is not None), default=0)
     t1 = max((s.end_ns for s in spans if s.end_ns is not None), default=t0)
     total = max(t1 - t0, 1)
@@ -73,9 +94,7 @@ def trace_detail(request: Request, trace_id: str, store: Store = Depends(get_sto
     walk(kids.get(None, []), None, 0)
     for s in spans:  # self-parent / cycles are unreachable from roots: show them as roots
         walk([s], None, 0)
-    return templates.TemplateResponse(request, "trace.html", {
-        "trace_id": trace_id, "rows": rows, "total_ns": total, "spans": spans,
-        "turns": _turns(rows)})
+    return rows, total
 
 
 def _dur(s) -> int | None:

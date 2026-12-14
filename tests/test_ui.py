@@ -142,3 +142,45 @@ def test_trajectory_collapse_controls_and_view_switch(traj_client):
     html = traj_client.get(f"/traces/{tid(7).hex()}").text
     assert 'aria-expanded="true"' in html and 'id="tb-turns"' in html and 'id="tb-steps"' in html
     assert 'data-view="trajectory"' in html and 'data-set-view="waterfall"' in html
+
+
+@pytest.fixture
+def session_client(tmp_path):
+    store = Store(tmp_path / "s.db")
+    store.upsert_spans([
+        span(1, 1, name="agent run", semantic_kind="agent", session_id="conv-1"),
+        span(1, 2, parent=1, name="chat a", semantic_kind="llm", session_id="conv-1"),
+        span(2, 3, name="agent run", semantic_kind="agent", session_id="conv-1"),
+        span(2, 4, parent=3, name="chat b", semantic_kind="llm", session_id="conv-1"),
+        span(3, 5, name="other", session_id="conv-2"),
+    ])
+    cfg = Config(db_path=str(tmp_path / "s.db"), embed_origins=("http://app.dev.localhost",))
+    yield TestClient(create_app(cfg, store=store))
+    store.close()
+
+
+def test_session_embed_shows_every_turn_of_the_conversation_without_a_top_bar(session_client):
+    r = session_client.get("/sessions/conv-1/embed")
+    assert r.status_code == 200
+    html = r.text
+    assert "chat a" in html and "chat b" in html and "other" not in html
+    assert "Turn 1" in html and "Turn 2" in html
+    assert 'class="top"' not in html
+    assert f"/traces/{tid(1).hex()}/spans/{sid(2).hex()}/fragment" in html
+    assert f"/traces/{tid(2).hex()}/spans/{sid(4).hex()}/fragment" in html
+
+
+def test_session_embed_may_be_framed_only_by_the_configured_origins(session_client):
+    r = session_client.get("/sessions/conv-1/embed")
+    assert r.headers["content-security-policy"] == "frame-ancestors http://app.dev.localhost"
+    assert "x-frame-options" not in r.headers
+
+
+def test_session_embed_theme_param_pins_the_theme(session_client):
+    assert 'data-theme="dark"' in session_client.get("/sessions/conv-1/embed?theme=dark").text
+    assert "data-theme" not in session_client.get("/sessions/conv-1/embed?theme=x").text
+
+
+def test_session_embed_of_a_conversation_without_traces_waits_for_them(session_client):
+    r = session_client.get("/sessions/nope/embed")
+    assert r.status_code == 200 and "No traces yet" in r.text
