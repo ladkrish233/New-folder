@@ -12,6 +12,7 @@
 <symbol id="i-evals" viewBox="0 0 16 16"><circle cx="8" cy="8" r="6"/><path d="M5.5 8.2l1.8 1.8 3.2-3.6"/></symbol>
 <symbol id="i-alerts" viewBox="0 0 16 16"><path d="M4 11V7a4 4 0 018 0v4l1 1.5H3z"/><path d="M6.5 14a1.5 1.5 0 003 0"/></symbol>
 <symbol id="i-gateway" viewBox="0 0 16 16"><path d="M2 5h11l-2.5-2.5M14 11H3l2.5 2.5"/></symbol>
+<symbol id="i-sql" viewBox="0 0 16 16"><path d="M2.5 3.5l3.5 3-3.5 3M7.5 12h6"/></symbol>
 <symbol id="i-settings" viewBox="0 0 16 16"><path d="M2 4h12M2 8h12M2 12h12"/><circle cx="5" cy="4" r="1.5"/><circle cx="10.5" cy="8" r="1.5"/><circle cx="6.5" cy="12" r="1.5"/></symbol>
 </defs></svg>
 {% macro nav(href, label, icon, on) %}<a class="nl{{ ' on' if on }}" href="{{ href }}"{% if on %} aria-current="page"{% endif %}><svg class="ic" aria-hidden="true"><use href="#i-{{ icon }}"/></svg>{{ label }}</a>{% endmacro %}
@@ -24,7 +25,7 @@
 </nav>{% endif %}
 {% if scope %}{% set path = request.url.path %}{% set b = base %}
 <nav class="navs" aria-label="Main"><div class="ngroup">Observe</div>
-{{ nav(b ~ '/' ~ tq, 'Traces', 'traces', path == b ~ '/' or path == b or path.startswith(b ~ '/traces') or path.startswith(b ~ '/sessions')) }}{{ nav(b ~ '/users' ~ tq, 'Users', 'users', path.startswith(b ~ '/users')) }}{{ nav(b ~ '/dashboard' ~ tq, 'Dashboard', 'dashboard', path.startswith(b ~ '/dashboard')) }}
+{{ nav(b ~ '/' ~ tq, 'Traces', 'traces', path == b ~ '/' or path == b or path.startswith(b ~ '/traces') or path.startswith(b ~ '/sessions')) }}{{ nav(b ~ '/users' ~ tq, 'Users', 'users', path.startswith(b ~ '/users')) }}{{ nav(b ~ '/sql' ~ tq, 'SQL Workbench', 'sql', path.startswith(b ~ '/sql')) }}{{ nav(b ~ '/dashboard' ~ tq, 'Dashboard', 'dashboard', path.startswith(b ~ '/dashboard')) }}
 <div class="ngroup">Build</div>
 {{ nav(b ~ '/prompts' ~ tq, 'Prompts', 'prompts', path.startswith(b ~ '/prompts')) }}{{ nav(b ~ '/datasets' ~ tq, 'Datasets', 'datasets', path.startswith(b ~ '/datasets')) }}{{ nav(b ~ '/evals' ~ tq, 'Evals', 'evals', path.startswith(b ~ '/evals')) }}
 <div class="ngroup">Operate</div>

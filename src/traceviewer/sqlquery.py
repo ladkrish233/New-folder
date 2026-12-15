@@ -1,0 +1,154 @@
+"""SQL Workbench backend: run a user's read-only SELECT over ONE project's data.
+
+Safety, in layers: (1) a fresh in-memory connection with only this project's shard files attached read-only (``mode=ro``), so
+another project's data is not reachable; (2) an authorizer that allows only SELECT, reads of the two exposed views (and the
+shard tables behind them) and plain functions, and denies everything else (ATTACH, PRAGMA, DDL, DML, extensions); (3) a
+statement time limit enforced by a progress handler, a row limit, a cell-size limit and a statement-length limit; (4) a per-project
+rate limit. The data shows up as two views:
+
+  records  one row per span: trace_id, span_id, parent_span_id, start_timestamp, end_timestamp, start_ns, end_ns, duration_ms,
+           span_name, service_name, scope_name, kind, operation_name, model, tokens_in, tokens_out, cost, is_exception,
+           session_id, attributes (JSON text), resource (JSON text)
+  traces   one row per trace: trace_id, root_name, service_name, session_id, user_id, start_ns, end_ns, duration_ms, span_count,
+           error_count, tokens_in, tokens_out, cost, is_agent
+"""
+
+from __future__ import annotations
+
+import sqlite3
+import threading
+import time
+from collections import deque
+from urllib.parse import quote
+
+from .partition import month_of_ns
+from .store import Store
+
+MAX_SQL, MAX_ROWS, MAX_CELL, MAX_SHARDS, TIMEOUT_S, PER_MINUTE = 20_000, 1000, 20_000, 9, 5.0, 30
+WINDOWS = {"1h": 3600, "6h": 6 * 3600, "24h": 86400, "7d": 7 * 86400, "30d": 30 * 86400, "90d": 90 * 86400, "all": None}
+
+RECORDS_COLUMNS = ["trace_id", "span_id", "parent_span_id", "start_timestamp", "end_timestamp", "start_ns", "end_ns", "duration_ms", "span_name",
+                   "service_name", "scope_name", "kind", "operation_name", "model", "tokens_in", "tokens_out", "cost", "is_exception", "session_id",
+                   "attributes", "resource"]
+TRACES_COLUMNS = ["trace_id", "root_name", "service_name", "session_id", "user_id", "start_ns", "end_ns", "duration_ms", "span_count", "error_count",
+                  "tokens_in", "tokens_out", "cost", "is_agent"]
+EXAMPLES = [
+    ("Latest spans", "SELECT start_timestamp, service_name, span_name, duration_ms\nFROM records\nORDER BY start_ns DESC"),
+    ("Errors", "SELECT start_timestamp, service_name, span_name, attributes\nFROM records\nWHERE is_exception = 1\nORDER BY start_ns DESC"),
+    ("Cost by model", "SELECT model, count(*) AS calls, sum(tokens_in) AS tokens_in, sum(tokens_out) AS tokens_out, sum(cost) AS cost\nFROM records\nWHERE model IS NOT NULL\nGROUP BY model\nORDER BY cost DESC"),
+    ("Slowest spans", "SELECT span_name, service_name, round(duration_ms, 1) AS ms, trace_id\nFROM records\nORDER BY duration_ms DESC"),
+    ("Tool calls", "SELECT span_name, count(*) AS calls, round(avg(duration_ms), 1) AS avg_ms\nFROM records\nWHERE kind = 'tool'\nGROUP BY span_name\nORDER BY calls DESC"),
+    ("Traces per hour", "SELECT strftime('%Y-%m-%d %H:00', start_ns / 1e9, 'unixepoch') AS hour, count(*) AS traces, sum(error_count) AS errors\nFROM traces\nGROUP BY hour\nORDER BY hour DESC"),
+    ("Top users", "SELECT user_id, count(*) AS traces, sum(cost) AS cost\nFROM traces\nWHERE user_id IS NOT NULL\nGROUP BY user_id\nORDER BY traces DESC"),
+]
+
+
+class QueryError(Exception):
+    def __init__(self, message: str, status: int = 400):
+        super().__init__(message)
+        self.status = status
+
+
+_hits: dict[int, deque] = {}
+_lock = threading.Lock()
+
+
+def _rate(project_id: int) -> None:
+    now = time.time()
+    with _lock:
+        q = _hits.setdefault(project_id, deque())
+        while q and q[0] <= now - 60:
+            q.popleft()
+        if len(q) >= PER_MINUTE:
+            raise QueryError("too many queries: try again in a minute", 429)
+        q.append(now)
+
+
+_TS = "strftime('%Y-%m-%dT%H:%M:%fZ', {c} / 1e9, 'unixepoch')"
+
+
+def _views(alias: list[str], lo_ns: int | None) -> tuple[str, str]:
+    where = f" WHERE start_ns >= {int(lo_ns)}" if lo_ns is not None else ""
+    recs = " UNION ALL ".join(
+        f"SELECT lower(hex(trace_id)) AS trace_id, lower(hex(span_id)) AS span_id, lower(hex(parent_span_id)) AS parent_span_id, "
+        f"{_TS.format(c='start_ns')} AS start_timestamp, {_TS.format(c='end_ns')} AS end_timestamp, start_ns, end_ns, (end_ns - start_ns) / 1e6 AS duration_ms, "
+        f"name AS span_name, service_name, scope_name, semantic_kind AS kind, operation_name, model, tokens_in, tokens_out, cost, error AS is_exception, "
+        f"session_id, attributes, resource FROM {a}.spans{where}" for a in alias)
+    trs = " UNION ALL ".join(
+        f"SELECT lower(hex(trace_id)) AS trace_id, root_name, service_name, session_id, user_id, start_ns, end_ns, (end_ns - start_ns) / 1e6 AS duration_ms, "
+        f"span_count, error_count, tokens_in, tokens_out, cost, is_agent FROM {a}.trace_summary{where}" for a in alias)
+    return recs, trs
+
+
+def _authorizer(action, a1, a2, db, source):
+    if action in (sqlite3.SQLITE_SELECT, sqlite3.SQLITE_RECURSIVE):
+        return sqlite3.SQLITE_OK
+    if action == sqlite3.SQLITE_READ:
+        # a table with no database name is a CTE or subquery of the user's own statement; named ones must be the exposed tables
+        return sqlite3.SQLITE_OK if db is None or a1 in ("records", "traces", "spans", "trace_summary") else sqlite3.SQLITE_DENY
+    if action == sqlite3.SQLITE_FUNCTION:
+        return sqlite3.SQLITE_DENY if str(a2).lower().startswith(("load_", "writefile", "readfile", "edit", "fts3_tokenizer")) else sqlite3.SQLITE_OK
+    return sqlite3.SQLITE_DENY
+
+
+def _cell(v):
+    if isinstance(v, (bytes, bytearray)):
+        return v.hex()
+    if isinstance(v, str) and len(v) > MAX_CELL:
+        return v[:MAX_CELL] + "…"
+    return v
+
+
+def run(store: Store, project_id: int, sql: str, window: str = "24h", limit: int = 100, explain: bool = False) -> dict:
+    """Execute one SELECT. Returns {columns, rows, truncated, ms, shards}. Raises QueryError."""
+    sql = (sql or "").strip().rstrip(";").strip()
+    if not sql:
+        raise QueryError("write a query first")
+    if len(sql) > MAX_SQL:
+        raise QueryError(f"a query is limited to {MAX_SQL} characters")
+    if sql.split(None, 1)[0].lower() not in ("select", "with", "values"):
+        raise QueryError("only SELECT queries are allowed (a query starts with SELECT or WITH)")
+    if window not in WINDOWS:
+        raise QueryError(f"window must be one of: {', '.join(WINDOWS)}")
+    try:
+        limit = max(1, min(int(limit), MAX_ROWS))
+    except (TypeError, ValueError):
+        raise QueryError("limit must be a number") from None
+    _rate(project_id)
+    lo_ns = None if WINDOWS[window] is None else time.time_ns() - WINDOWS[window] * 10**9
+    months = store.months(project_id)
+    if lo_ns is not None:
+        months = [m for m in months if m >= month_of_ns(max(lo_ns, 0))]
+    months = months[:MAX_SHARDS]
+    conn = sqlite3.connect(":memory:", uri=True, check_same_thread=False)
+    t0 = time.monotonic()
+    try:
+        conn.execute("PRAGMA cache_size=-8192")
+        alias = []
+        for i, m in enumerate(months):
+            conn.execute(f"ATTACH DATABASE ? AS s{i}", (f"file:{quote(store.path_of(project_id, m), safe='/:')}?mode=ro",))
+            alias.append(f"s{i}")
+        if alias:
+            recs, trs = _views(alias, lo_ns)
+        else:  # no data yet: empty views with the right columns
+            recs = "SELECT NULL AS " + ", NULL AS ".join(RECORDS_COLUMNS) + " WHERE 0"
+            trs = "SELECT NULL AS " + ", NULL AS ".join(TRACES_COLUMNS) + " WHERE 0"
+        conn.execute(f"CREATE TEMP VIEW records AS {recs}")
+        conn.execute(f"CREATE TEMP VIEW traces AS {trs}")
+        conn.set_authorizer(_authorizer)
+        conn.set_progress_handler(lambda: 1 if time.monotonic() - t0 > TIMEOUT_S else 0, 2000)
+        cur = conn.execute(("EXPLAIN QUERY PLAN " if explain else "") + sql)
+        cols = [d[0] for d in cur.description or []]
+        rows = [[_cell(v) for v in r] for r in cur.fetchmany(limit + 1)]
+    except (sqlite3.Error, sqlite3.Warning) as e:  # Python < 3.11 reports a second statement as a Warning
+        msg = str(e)
+        if "one statement" in msg:
+            msg = "run one statement at a time"
+        elif "interrupted" in msg:
+            msg = f"the query took longer than {TIMEOUT_S:g} s and was stopped; narrow the time window or add a WHERE"
+        elif "not authorized" in msg:
+            msg = "that statement is not allowed: only SELECT over the records and traces tables"
+        raise QueryError(msg[:300]) from None
+    finally:
+        conn.close()
+    return {"columns": cols, "rows": rows[:limit], "truncated": len(rows) > limit, "ms": round((time.monotonic() - t0) * 1000, 1), "shards": len(months)}

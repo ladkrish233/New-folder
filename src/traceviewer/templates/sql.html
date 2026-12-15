@@ -1,0 +1,24 @@
+{% extends "base.html" %}{% block title %}SQL Workbench - {{ scope.project_name }}{% endblock %}
+{% block body %}<section class="pane sqlwb" data-base="{{ base }}" data-tq="{{ tq }}">
+<div class="dhead"><h1>SQL Workbench</h1><span class="muted">Query traces and spans with SQL, then inspect the results.</span></div>
+<div class="wb">
+<div class="wb-main">
+<div class="card editor">
+<div class="ed-head"><span class="muted small">Write a query</span><span class="grow"></span>
+<details class="menu-d"><summary>Examples</summary><div class="menu">{% for name, sql in examples %}<button type="button" class="ex" data-sql="{{ sql }}">{{ name }}</button>{% endfor %}</div></details>
+<label class="inl">Time window <select id="win">{% for w in windows %}<option value="{{ w }}"{% if w == '24h' %} selected{% endif %}>{{ {'1h': 'Last hour', '6h': 'Last 6 hours', '24h': 'Last day', '7d': 'Last 7 days', '30d': 'Last 30 days', '90d': 'Last 90 days', 'all': 'All time'}[w] }}</option>{% endfor %}</select></label></div>
+<textarea id="sql" spellcheck="false" rows="9" aria-label="SQL query">{{ q }}</textarea>
+<div class="ed-foot"><button class="primary" id="run" type="button">Run <kbd>Ctrl+Enter</kbd></button>
+<label class="inl">Limit <select id="lim"><option>100</option><option>500</option><option value="{{ max_rows }}">{{ max_rows }}</option></select></label>
+<button type="button" id="explain">Explain</button><button type="button" id="csv" hidden>Download CSV</button><span class="grow"></span><span id="stat" class="muted small" role="status"></span></div>
+</div>
+<div id="err" class="reveal err" role="alert" hidden></div>
+<div id="out" class="results"></div>
+</div>
+<aside class="wb-side"><h3>Data reference</h3>
+<details open><summary><code>records</code> <span class="muted small">one row per span</span></summary><ul class="cols">{% for c in records %}<li><code>{{ c }}</code></li>{% endfor %}</ul></details>
+<details><summary><code>traces</code> <span class="muted small">one row per trace</span></summary><ul class="cols">{% for c in traces %}<li><code>{{ c }}</code></li>{% endfor %}</ul></details>
+<p class="muted small">Only <code>SELECT</code> is allowed. Queries run on this project only, stop after 5 seconds, and return at most {{ max_rows }} rows. <code>attributes</code> is JSON text: use <code>json_extract(attributes, '$.key')</code>.</p>
+<details><summary>History</summary><ul class="hist" id="history"></ul></details>
+</aside>
+</div></section><script src="/static/sql.js?v={{ asset_v }}"></script>{% endblock %}

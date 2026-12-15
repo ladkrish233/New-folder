@@ -50,7 +50,7 @@ def _nav(request: Request) -> dict:
 
 templates = Jinja2Templates(directory=HERE / "templates", context_processors=[_nav])
 static = StaticFiles(directory=HERE / "static")
-templates.env.globals["asset_v"] = __import__("hashlib").sha1(b"".join((HERE / "static" / f).read_bytes() for f in ("app.css", "app.js", "common.js"))).hexdigest()[:10]  # cache-buster: browsers must not keep old CSS/JS after an upgrade
+templates.env.globals["asset_v"] = __import__("hashlib").sha1(b"".join((HERE / "static" / f).read_bytes() for f in ("app.css", "app.js", "common.js", "sql.js"))).hexdigest()[:10]  # cache-buster: browsers must not keep old CSS/JS after an upgrade
 router = APIRouter()
 
 

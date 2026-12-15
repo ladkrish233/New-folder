@@ -1,0 +1,169 @@
+"""SQL Workbench: the query sandbox (read-only, one project, bounded) and its page/API."""
+
+import json
+import sys
+import time
+from pathlib import Path
+
+import pytest
+
+sys.path.insert(0, str(Path(__file__).parent))
+from tenancy_helpers import Server, csrf_of
+from traceviewer import sqlquery, tenancy
+from traceviewer.models import Span
+from traceviewer.store import Store
+
+
+@pytest.fixture(autouse=True)
+def _fresh(monkeypatch):
+    monkeypatch.setattr(tenancy, "SCRYPT_N", 2**10)
+    sqlquery._hits.clear()
+
+
+def sp(n, trace=1, name=None, now=None, **kw):
+    t = (now or time.time_ns()) - n * 10**6
+    d = dict(trace_id=trace.to_bytes(16, "big"), span_id=n.to_bytes(8, "big"), name=name or f"span-{n}", kind=1, start_ns=t, end_ns=t + 5 * 10**6,
+             status=0, service_name="svc", attributes=json.dumps({"k": n}), resource="{}", received_at=1, semantic_kind="other", error=False)
+    d.update(kw)
+    return Span(**d)
+
+
+@pytest.fixture
+def store(tmp_path):
+    with Store(tmp_path / "t.db") as s:
+        s.upsert_spans(1, [sp(1), sp(2, name="tool-x", semantic_kind="tool", model=None), sp(3, trace=2, model="gpt-4o", tokens_in=5, tokens_out=2, cost=0.01, error=True)])
+        s.upsert_spans(2, [sp(10, trace=9, name="other-project")])
+        yield s
+
+
+def q(store, sql, pid=1, **kw):
+    return sqlquery.run(store, pid, sql, **kw)
+
+
+# -- results ---------------------------------------------------------------------------------------------------
+def test_records_view_columns_and_values(store):
+    r = q(store, "SELECT span_name, service_name, duration_ms, is_exception, trace_id FROM records ORDER BY start_ns")
+    assert r["columns"] == ["span_name", "service_name", "duration_ms", "is_exception", "trace_id"] and len(r["rows"]) == 3
+    assert r["rows"][0][2] == pytest.approx(5.0) and sum(x[3] for x in r["rows"]) == 1 and len(r["rows"][0][4]) == 32 and r["shards"] == 1
+    t = q(store, "SELECT trace_id, span_count, error_count FROM traces ORDER BY span_count DESC")
+    assert t["rows"][0][1] == 2 and sum(x[2] for x in t["rows"]) == 1
+
+
+def test_aggregates_json_and_timestamps(store):
+    r = q(store, "SELECT model, count(*), sum(cost) FROM records WHERE model IS NOT NULL GROUP BY model")
+    assert r["rows"] == [["gpt-4o", 1, 0.01]]
+    assert q(store, "SELECT json_extract(attributes, '$.k') FROM records WHERE span_name = 'tool-x'")["rows"] == [[2]]
+    assert q(store, "SELECT start_timestamp FROM records LIMIT 1")["rows"][0][0].endswith("Z")
+
+
+def test_time_window_filters_old_spans(store):
+    old = time.time_ns() - 10 * 86400 * 10**9
+    store.upsert_spans(1, [sp(50, now=old, name="ancient")])
+    assert q(store, "SELECT count(*) FROM records WHERE span_name = 'ancient'", window="24h")["rows"] == [[0]]
+    assert q(store, "SELECT count(*) FROM records WHERE span_name = 'ancient'", window="30d")["rows"] == [[1]]
+    assert q(store, "SELECT count(*) FROM records WHERE span_name = 'ancient'", window="all")["rows"] == [[1]]
+
+
+def test_limit_truncation_and_cell_clip(store, monkeypatch):
+    r = q(store, "SELECT span_name FROM records", limit=2)
+    assert len(r["rows"]) == 2 and r["truncated"] is True
+    assert q(store, "SELECT span_name FROM records", limit=3)["truncated"] is False
+    assert q(store, "SELECT span_id FROM records LIMIT 1")["rows"][0][0].isalnum()  # blobs never leak as raw bytes
+    monkeypatch.setattr(sqlquery, "MAX_CELL", 5)
+    assert q(store, "SELECT 'abcdefghij'")["rows"] == [["abcde…"]]
+
+
+def test_explain_and_empty_project(store):
+    plan = q(store, "SELECT * FROM records WHERE service_name = 'svc'", explain=True)
+    assert plan["rows"] and "detail" in plan["columns"]
+    empty = q(store, "SELECT count(*), max(start_ns) FROM records", pid=77)
+    assert empty["rows"] == [[0, None]] and empty["shards"] == 0
+    assert q(store, "SELECT span_name, cost FROM records", pid=77)["columns"] == ["span_name", "cost"]
+
+
+# -- sandbox ---------------------------------------------------------------------------------------------------
+def test_another_projects_data_is_unreachable(store):
+    assert q(store, "SELECT count(*) FROM records", pid=1)["rows"] == [[3]]
+    assert q(store, "SELECT count(*) FROM records", pid=2)["rows"] == [[1]]
+    names = {r[0] for r in q(store, "SELECT span_name FROM records", pid=1)["rows"]}
+    assert "other-project" not in names
+    assert q(store, "SELECT count(*) FROM s0.spans", pid=1)["rows"] == [[3]]  # the attached shard is this project's own file
+    with pytest.raises(sqlquery.QueryError):
+        q(store, "SELECT * FROM s5.spans", pid=1)  # no such schema: nothing else is attached
+
+
+@pytest.mark.parametrize("sql", [
+    "INSERT INTO records VALUES (1)", "UPDATE s0.spans SET name = 'x'", "DELETE FROM s0.spans", "DROP TABLE s0.spans", "CREATE TABLE t (a)",
+    "PRAGMA table_info(spans)", "ATTACH DATABASE '/tmp/evil.db' AS evil", "VACUUM", "REPLACE INTO s0.spans (trace_id) VALUES (x'00')",
+    "WITH a AS (SELECT 1) DELETE FROM s0.spans", "WITH a AS (SELECT 1) UPDATE s0.spans SET name = 'x'", "SELECT * FROM sqlite_master",
+    "SELECT * FROM s0.span_content", "SELECT * FROM main.sqlite_master", "SELECT load_extension('/tmp/x.so')", "SELECT 1; DROP TABLE s0.spans",
+    "SELECT 1; SELECT 2", "", "   ", "EXPLAIN SELECT 1", "SELECT readfile('/etc/passwd')"])
+def test_everything_but_a_plain_select_is_refused_and_nothing_changes(store, sql):
+    with pytest.raises(sqlquery.QueryError):
+        q(store, sql)
+    assert q(store, "SELECT count(*) FROM records")["rows"] == [[3]]
+    assert len(store.get_trace(1, (1).to_bytes(16, "big"))) == 2
+
+
+def test_runaway_query_is_stopped(store, monkeypatch):
+    monkeypatch.setattr(sqlquery, "TIMEOUT_S", 0.3)
+    t0 = time.monotonic()
+    with pytest.raises(sqlquery.QueryError, match="longer than"):
+        q(store, "WITH RECURSIVE c(x) AS (SELECT 1 UNION ALL SELECT x + 1 FROM c) SELECT count(*) FROM c")
+    assert time.monotonic() - t0 < 5
+
+
+def test_rate_limit_per_project(store, monkeypatch):
+    monkeypatch.setattr(sqlquery, "PER_MINUTE", 3)
+    for _ in range(3):
+        q(store, "SELECT 1")
+    with pytest.raises(sqlquery.QueryError) as e:
+        q(store, "SELECT 1")
+    assert e.value.status == 429
+    q(store, "SELECT 1", pid=2)  # another project has its own allowance
+
+
+def test_bad_arguments(store):
+    for kw in ({"window": "forever"}, {"limit": "x"}):
+        with pytest.raises(sqlquery.QueryError):
+            q(store, "SELECT 1", **kw)
+    with pytest.raises(sqlquery.QueryError, match="limited"):
+        q(store, "SELECT '" + "x" * 21_000 + "'")
+    assert len(q(store, "SELECT 1", limit=10**9)["rows"]) == 1  # clamped, not an error
+
+
+# -- page and API ----------------------------------------------------------------------------------------------
+@pytest.fixture
+def srv(tmp_path):
+    s = Server(tmp_path)
+    s.user("a@x.io", "acme")
+    s.user("b@x.io", "beta")
+    s.pid, s.pid_b = s.project("acme", "app"), s.project("beta", "app")
+    s.store.upsert_spans(s.pid, [sp(1, name="mine")])
+    s.store.upsert_spans(s.pid_b, [sp(2, name="theirs")])
+    s.read = s.acc.create_token(s.pid, "read")[1]
+    return s
+
+
+def test_api_query_session_token_and_tenancy(srv):
+    a, b = srv.login("a@x.io"), srv.login("b@x.io")
+    url = "/o/acme/p/app/api/query"
+    r = a.post(url, json={"sql": "SELECT span_name FROM records"})
+    assert r.status_code == 200 and r.json()["rows"] == [["mine"]]
+    assert srv.client().post(url + f"?token={srv.read}", json={"sql": "SELECT count(*) FROM records"}).json()["rows"] == [[1]]  # a read token may query
+    assert srv.client().post(url, json={"sql": "SELECT 1"}).status_code in (401, 303)
+    assert b.post(url, json={"sql": "SELECT 1"}).status_code == 404  # another tenant's project
+    assert b.post("/o/beta/p/app/api/query", json={"sql": "SELECT span_name FROM records"}).json()["rows"] == [["theirs"]]
+    assert a.post(url, json={"sql": "DROP TABLE s0.spans"}).status_code == 400 and a.post(url, json={"sql": "SELECT 1", "window": "x"}).status_code == 400
+    assert a.post(url, content="not json", headers={"content-type": "application/json"}).status_code in (400, 422)
+    assert a.get("/o/acme/p/app/api/query/schema").json()["records"][0] == "trace_id"
+
+
+def test_page_renders_examples_reference_and_escapes_the_prefill(srv):
+    a = srv.login("a@x.io")
+    page = a.get("/o/acme/p/app/sql")
+    assert page.status_code == 200 and "SQL Workbench" in page.text and "Data reference" in page.text and "FROM records" in page.text and "Cost by model" in page.text
+    assert 'href="/o/acme/p/app/sql"' in page.text  # the sidebar links to it
+    evil = a.get("/o/acme/p/app/sql", params={"q": "</textarea><script>alert(1)</script>"})
+    assert "<script>alert(1)</script>" not in evil.text and "&lt;/textarea&gt;" in evil.text
+    assert srv.client().get("/o/acme/p/app/sql").status_code in (303, 401)
