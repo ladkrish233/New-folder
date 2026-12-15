@@ -90,3 +90,9 @@ Prompt management ([prompts.md](prompts.md)), LLM-as-judge evals ([evals.md](eva
 `prompt_labels`, `evals`, `alert_rules`, `webhooks`, `webhook_deliveries`, `org_settings`, `oidc_identities`) are small and
 project- or org-wide, so they live in the catalog and are created with `CREATE TABLE IF NOT EXISTS` on open (like
 datasets); the catalog `user_version` stays 2 and older databases gain the tables when the new version opens them.
+
+## Adding users
+
+The Users page lists the ids your app puts on spans. With the client: `with openlogfire.user("alice@example.com"), openlogfire.session("chat-42"): ...`.
+Without it: set `user.id` (or `langfuse.user.id`, `enduser.id`) as a span attribute. Through the gateway: header `x-openlogfire-user` or the OpenAI `user` field.
+

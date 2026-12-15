@@ -106,6 +106,18 @@ def test_session_sets_ids_on_spans_inside_only(mem):
     assert by["out"] == {}
 
 
+def test_user_sets_user_id_on_spans_inside_only(mem):
+    tr = _core._provider.get_tracer("t")
+    with openlogfire.user("alice"), openlogfire.session("s1"):
+        with tr.start_as_current_span("in"):
+            pass
+    with tr.start_as_current_span("out"):
+        pass
+    by = {s.name: dict(s.attributes) for s in mem.get_finished_spans()}
+    assert by["in"] == {"user.id": "alice", "gen_ai.conversation.id": "s1", "session.id": "s1"}
+    assert by["out"] == {}
+
+
 def _run_pydantic_agent():
     from pydantic_ai import Agent
     from pydantic_ai.models.test import TestModel

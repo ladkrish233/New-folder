@@ -15,6 +15,7 @@ log = logging.getLogger("openlogfire")
 
 DEFAULT_ENDPOINT = "http://localhost:4318"  # port overridable with OPENLOGFIRE_INGEST_PORT
 _SESSION_KEY = "openlogfire.session_id"
+_USER_KEY = "openlogfire.user_id"
 _EXPORT_TIMEOUT_S = 3  # an unreachable viewer must not stall the app (or its exit flush)
 
 _provider: Any = None
@@ -56,6 +57,8 @@ def _session_processor() -> Any:
             if sid:
                 span.set_attribute("gen_ai.conversation.id", str(sid))
                 span.set_attribute("session.id", str(sid))
+            if uid := baggage.get_baggage(_USER_KEY, parent_context):
+                span.set_attribute("user.id", str(uid))
 
     return SessionProcessor()
 
@@ -189,6 +192,18 @@ def session(session_id: str) -> Iterator[None]:
     from opentelemetry import baggage, context
 
     token = context.attach(baggage.set_baggage(_SESSION_KEY, session_id))
+    try:
+        yield
+    finally:
+        context.detach(token)
+
+
+@contextlib.contextmanager
+def user(user_id: str) -> Iterator[None]:
+    """Spans started inside carry user.id, which fills the Users page."""
+    from opentelemetry import baggage, context
+
+    token = context.attach(baggage.set_baggage(_USER_KEY, user_id))
     try:
         yield
     finally:
