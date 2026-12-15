@@ -27,6 +27,7 @@ from .store import Store
 from .tenancy import Conflict
 from . import security
 from .scheduler import Scheduler
+from .gateway_routes import router as gateway_router
 from .sso import router as sso_router
 from .ui import router as ui_router, static as ui_static
 from .ui_ext import router as ui_ext_router
@@ -136,6 +137,7 @@ def create_app(config: Config | None = None, store: Store | None = None,
     for prefix in ("/o/{org}/p/{project}", ""):
         app.include_router(api_router, prefix=prefix)
         app.include_router(api_ext_router, prefix=prefix)
+        app.include_router(gateway_router, prefix=prefix)
     for prefix in ("/o/{org}/p/{project}", ""):
         app.include_router(ui_router, prefix=prefix)
         app.include_router(ui_ext_router, prefix=prefix)

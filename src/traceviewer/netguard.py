@@ -139,3 +139,19 @@ def request(url: str, data: bytes | None = None, headers: dict | None = None, ti
         if isinstance(e.reason, Blocked):
             raise e.reason from None
         raise OSError(str(e.reason)) from None
+
+
+def open_stream(url: str, data: bytes | None, headers: dict | None = None, timeout: float = 120.0):
+    """(status, response) of one guarded POST whose body is read by the caller (``read1``/``read``), for streamed replies.
+    Raises Blocked, or OSError on network failure. The caller closes the response."""
+    check_url(url)
+    req = urllib.request.Request(url, data=data, headers=headers or {}, method="POST")
+    try:
+        r = _opener().open(req, timeout=timeout)
+        return r.status, r
+    except urllib.error.HTTPError as e:
+        return e.code, e
+    except urllib.error.URLError as e:
+        if isinstance(e.reason, Blocked):
+            raise e.reason from None
+        raise OSError(str(e.reason)) from None

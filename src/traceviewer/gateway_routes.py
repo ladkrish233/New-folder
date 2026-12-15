@@ -1,0 +1,116 @@
+"""Gateway HTTP surface. Callers use the project's *write token* as the OpenAI ``api_key`` and
+``<viewer>/o/<org>/p/<project>/gateway/v1`` (or ``<viewer>/gateway/v1`` with a token) as the ``base_url``; the provider key stays on the
+server. The health page and API are per project (read) with the check-now action for admins."""
+
+from __future__ import annotations
+
+from datetime import datetime, timezone
+
+from fastapi import APIRouter, Depends, HTTPException, Request
+from fastapi.concurrency import run_in_threadpool
+from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse, Response, StreamingResponse
+
+from . import gateway
+from .api import get_store
+from .auth import Scope, need, read_form, resolve_scope, ui_scope, writer_scope
+from .gateway import Gateway, GatewayError
+from .store import Store
+from .ui import _theme, templates
+
+router = APIRouter()
+
+
+def get_gateway(request: Request) -> Gateway:
+    app = request.app
+    if getattr(app.state, "gateway", None) is None:
+        app.state.gateway = Gateway(get_store(request), getattr(app.state, "ingest", None))
+    return app.state.gateway
+
+
+def _error(e: GatewayError) -> JSONResponse:
+    h = {"Retry-After": str(e.retry_after)} if e.retry_after else {}
+    return JSONResponse({"error": {"message": str(e), "type": "gateway_error"}}, e.status, headers=h)
+
+
+async def _proxy(request: Request, path: str, scope: Scope, gw: Gateway):
+    meta = {"traceparent": request.headers.get("traceparent"), "user": request.headers.get("x-openlogfire-user"),
+            "session": request.headers.get("x-openlogfire-session")}
+    try:
+        r = await run_in_threadpool(gw.handle, scope.project_id, path, await request.body(), meta)
+    except GatewayError as e:
+        return _error(e)
+    if r.stream is not None:
+        return StreamingResponse(r.stream, r.status, r.headers)
+    return Response(r.body, r.status, headers=r.headers)
+
+
+@router.post("/gateway/v1/chat/completions")
+async def chat_completions(request: Request, scope: Scope = Depends(writer_scope), gw: Gateway = Depends(get_gateway)):
+    return await _proxy(request, "chat/completions", scope, gw)
+
+
+@router.post("/gateway/v1/embeddings")
+async def embeddings(request: Request, scope: Scope = Depends(writer_scope), gw: Gateway = Depends(get_gateway)):
+    return await _proxy(request, "embeddings", scope, gw)
+
+
+@router.get("/gateway/v1/models")
+def models(scope: Scope = Depends(writer_scope), gw: Gateway = Depends(get_gateway)):
+    try:
+        names = gw.model_names()
+    except GatewayError as e:
+        return _error(e)
+    return {"object": "list", "data": [{"id": n, "object": "model", "owned_by": "openlogfire"} for n in names]}
+
+
+def _rows(store: Store, scope: Scope) -> list[dict]:
+    rows = gateway.health_rows(store)
+    if scope.role not in ("owner", "admin"):  # provider hosts are for admins; others see the model name
+        for r in rows:
+            r["target"] = r["target"].split("@", 1)[0]
+    return rows
+
+
+@router.get("/api/gateway/health")
+def health(store: Store = Depends(get_store), scope: Scope = Depends(resolve_scope)) -> list[dict]:
+    return _rows(store, scope)
+
+
+@router.post("/api/gateway/health/check")
+async def check_now(request: Request, store: Store = Depends(get_store), scope: Scope = Depends(writer_scope)) -> dict:
+    need(scope, "admin")
+    try:
+        return {"results": await run_in_threadpool(gateway.check_health, store, None, [scope.project_id])}
+    except GatewayError as e:
+        raise HTTPException(e.status, str(e)) from None
+
+
+def _when(ts) -> str:
+    return datetime.fromtimestamp(ts, timezone.utc).strftime("%Y-%m-%d %H:%M UTC")
+
+
+templates.env.filters["utc"] = _when
+
+
+@router.get("/gateway", response_class=HTMLResponse)
+def gateway_page(request: Request, theme: str = "", store: Store = Depends(get_store), scope: Scope = Depends(ui_scope)):
+    try:
+        cfg, problem = gateway.load_config(), None
+    except GatewayError as e:
+        cfg, problem = {"models": []}, str(e)
+    return templates.TemplateResponse(request, "gateway.html", {
+        "rows": _rows(store, scope), "names": sorted({d["name"] for d in cfg["models"]}), "configured": bool(cfg["models"]), "problem": problem,
+        "limits": {k: cfg.get(k) for k in ("rpm", "daily_budget_usd", "cache_ttl_s", "retries")} if cfg["models"] else {},
+        "can_check": scope.role in ("owner", "admin"), "theme": _theme(theme),
+        "api_base": f"{scope.base}/gateway/v1", "checked": request.query_params.get("checked")})
+
+
+@router.post("/gateway/check")
+async def gateway_check(request: Request, store: Store = Depends(get_store), scope: Scope = Depends(ui_scope)):
+    await read_form(request)
+    need(scope, "admin")
+    try:
+        res = await run_in_threadpool(gateway.check_health, store, None, [scope.project_id])
+    except GatewayError as e:
+        raise HTTPException(e.status, str(e)) from None
+    return RedirectResponse(f"{scope.base}/gateway{scope.tq}{'&' if scope.tq else '?'}checked={len(res)}", 303)

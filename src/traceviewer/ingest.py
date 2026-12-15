@@ -228,6 +228,12 @@ class Ingestor:
             self._lane(project_id).q.put_nowait(spans)
         return rejected
 
+    def submit_spans(self, spans: list[Span], project_id: int, normalize: bool = True) -> None:
+        """Enqueue spans built in-process (the gateway). ``normalize=False``: already normalized, only packed.
+        Raises queue.Full on that project's backpressure."""
+        out = [pack_span(self._normalize(s, None) if normalize else s) for s in spans]
+        self._lane(project_id).q.put_nowait(out)
+
     def flush(self) -> None:
         for lane in list(self._lanes.values()):
             lane.q.join()

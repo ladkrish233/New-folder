@@ -210,6 +210,24 @@ CREATE TABLE IF NOT EXISTS webhook_deliveries (
     delivered_at INTEGER
 );
 CREATE INDEX IF NOT EXISTS idx_deliveries_project ON webhook_deliveries (project_id, id);
+CREATE TABLE IF NOT EXISTS gateway_health (
+    id INTEGER PRIMARY KEY,
+    project_id INTEGER NOT NULL,
+    target TEXT NOT NULL,
+    ok INTEGER NOT NULL,
+    http_status INTEGER,
+    latency_ms INTEGER,
+    error TEXT,
+    checked_at INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_gateway_health ON gateway_health (project_id, id);
+CREATE TABLE IF NOT EXISTS gateway_spend (
+    project_id INTEGER NOT NULL,
+    day TEXT NOT NULL,
+    usd REAL NOT NULL DEFAULT 0,
+    calls INTEGER NOT NULL DEFAULT 0,
+    PRIMARY KEY (project_id, day)
+) WITHOUT ROWID;
 CREATE TABLE IF NOT EXISTS org_settings (
     org_id INTEGER PRIMARY KEY,
     require_sso INTEGER NOT NULL DEFAULT 0

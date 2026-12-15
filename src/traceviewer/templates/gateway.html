@@ -1,0 +1,19 @@
+{% extends "base.html" %}{% block title %}Gateway - {{ scope.project_name }}{% endblock %}
+{% block body %}<section class="pane">
+<h1>LLM gateway</h1>
+{% if problem %}<p class="pill exc">{{ problem }}</p>{% endif %}
+{% if not configured %}<p class="muted">Not configured. Set <code>OPENLOGFIRE_GATEWAY_URL</code> (and <code>OPENLOGFIRE_GATEWAY_KEY</code>) on the server, or point <code>OPENLOGFIRE_GATEWAY_CONFIG</code> at a model list file. See docs/gateway.md.</p>
+{% else %}<p class="muted small">Models: {% for n in names %}<code>{{ n }}</code> {% endfor %}{% if limits.rpm %}&middot; {{ limits.rpm|int }} requests/min{% endif %}{% if limits.daily_budget_usd %}&middot; budget ${{ limits.daily_budget_usd }}/day{% endif %}{% if limits.cache_ttl_s %}&middot; cache {{ limits.cache_ttl_s|int }}s{% endif %}</p>{% endif %}
+<h2>Use it</h2>
+<p class="muted small">Any OpenAI-compatible client. The API key is this project's write token; the provider key never leaves the server. Every call becomes a trace.</p>
+<div class="code"><pre id="code-gw">from openai import OpenAI
+client = OpenAI(base_url="{{ request.url.scheme }}://{{ request.headers.get('host') }}{{ api_base }}", api_key="olf_w_...")
+client.chat.completions.create(model="{{ names[0] if names else 'gpt-4o-mini' }}", messages=[{"role": "user", "content": "hi"}])</pre><button type="button" class="copy" data-copy-target="code-gw">Copy</button></div>
+<h2>Health</h2>
+<p class="muted small">Checked once a day (<code>OPENLOGFIRE_GATEWAY_HEALTH_HOURS</code>). A failure, and the recovery, are sent to this project's webhooks (<a href="{{ base }}/alerts{{ tq }}">Alerts</a>).{% if checked %} Checked {{ checked }} target(s).{% endif %}</p>
+{% if can_check and configured %}<form method="post" action="{{ base }}/gateway/check{{ tq }}" class="inline"><input type="hidden" name="csrf" value="{{ csrf }}"><button type="submit">Check now</button></form>{% endif %}
+<table class="grid"><thead><tr><th>When</th><th>Target</th><th>Status</th><th class="r">Latency</th><th>Error</th></tr></thead><tbody>
+{% for r in rows %}<tr><td>{{ r.checked_at|utc }}</td><td class="mono">{{ r.target }}</td><td>{% if r.ok %}<span class="pill llm"><i></i>ok</span>{% else %}<span class="pill exc">failed{% if r.http_status %} {{ r.http_status }}{% endif %}</span>{% endif %}</td>
+<td class="r">{% if r.latency_ms is not none %}{{ r.latency_ms }} ms{% endif %}</td><td>{{ r.error or '' }}</td></tr>
+{% else %}<tr><td colspan="5" class="muted">No checks yet.</td></tr>{% endfor %}</tbody></table>
+</section>{% endblock %}

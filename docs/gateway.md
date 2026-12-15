@@ -1,0 +1,66 @@
+# LLM gateway
+
+An OpenAI-compatible proxy built into the viewer. Point any OpenAI client at it and every call becomes a trace
+(model, messages, tokens, cost, latency, errors, user), without instrumenting the app. The provider key stays on the
+server; callers authenticate with the project's **write token**.
+
+```python
+from openai import OpenAI
+client = OpenAI(base_url="https://traces.example.com/o/<org>/p/<project>/gateway/v1", api_key="olf_w_...")
+client.chat.completions.create(model="fast", messages=[{"role": "user", "content": "hi"}])
+```
+
+In local mode (no login) no token is needed: `base_url="http://localhost:8765/gateway/v1"`.
+Endpoints: `POST /gateway/v1/chat/completions` (streaming supported), `POST /gateway/v1/embeddings`, `GET /gateway/v1/models`.
+Optional request headers: `traceparent` (the gateway span joins your trace), `x-openlogfire-user`, `x-openlogfire-session`.
+
+## Configure
+
+Simplest: one pass-through provider that receives any model name.
+
+```sh
+OPENLOGFIRE_GATEWAY_URL=https://api.openai.com/v1
+OPENLOGFIRE_GATEWAY_KEY=sk-...          # or OPENLOGFIRE_JUDGE_URL / _KEY, which the gateway falls back to
+```
+
+A model list (like LiteLLM's `model_list`): `OPENLOGFIRE_GATEWAY_CONFIG=/path/gateway.json`
+
+```json
+{"models": [
+   {"name": "fast",  "url": "https://api.openai.com/v1", "key_env": "OPENAI_API_KEY", "model": "gpt-4o-mini",
+    "price": [0.15, 0.60], "fallbacks": ["smart"]},
+   {"name": "smart", "url": "https://api.openai.com/v1", "key_env": "OPENAI_API_KEY", "model": "gpt-4o"},
+   {"name": "smart", "url": "https://backup.example/v1", "key_file": "/run/secrets/backup"}],
+ "retries": 1, "cooldown_s": 60, "rpm": 120, "daily_budget_usd": 25, "cache_ttl_s": 0}
+```
+
+| Field | Meaning |
+|---|---|
+| `name` | The model name callers use (an alias). `"*"` forwards any name. |
+| `url`, `model` | Provider base URL and the real model id sent upstream (default: the requested name). |
+| `key`, `key_env`, `key_file` | Provider key: literal (avoid), an environment variable name, or a file. |
+| `price` | `[input, output]` USD per 1M tokens. Without it the built-in table is used (gpt-4o and gpt-4.1 families only), else cost is empty. |
+| `fallbacks` | Other model names to try when every deployment of this one fails. |
+| `health` | `false` skips it in the health check; `"embeddings"` probes `/embeddings`. |
+| top level | `retries` (extra deployments tried), `cooldown_s`, `rpm` and `daily_budget_usd` (per project), `cache_ttl_s`. Each also reads `OPENLOGFIRE_GATEWAY_<NAME>` from the environment. |
+
+Several entries with the same `name` are load-balanced round-robin. A deployment that fails (network error, 408, 429 or 5xx)
+is skipped for `cooldown_s`; other 4xx answers are returned to the caller as they are. Budget and rate limit answer `429` with
+`Retry-After`. The cache is exact-match, in memory, and never used for streams; a hit is traced with cost 0.
+
+In Docker, mount the file (see the commented volume in `docker-compose.yml`) and set `OPENLOGFIRE_GATEWAY_CONFIG=/config/gateway.json`;
+put provider keys in environment variables referenced by `key_env`.
+
+## Health check and notifications
+
+Once a day (`OPENLOGFIRE_GATEWAY_HEALTH_HOURS`, default 24, `0` = off) the server sends a one-token request to every deployment
+and records the result on the project's **Gateway** page. A failure, and the later recovery, are queued to the webhooks of every
+project that has used the gateway (Alerts page; Slack-compatible, signed, retried). `OPENLOGFIRE_GATEWAY_HEALTH_NOTIFY=always`
+also sends a daily "healthy" message. Admins can run **Check now** from the page.
+
+## What it is not (compared with LiteLLM)
+
+- OpenAI-compatible providers only. Native Anthropic, Bedrock, Vertex and similar need an OpenAI-compatible endpoint in front.
+- No per-user virtual keys, token-per-minute limits, guardrails, or per-key budgets: limits are per project.
+- Cooldowns, rate windows and the cache are per process (one container is the supported shape).
+- Not tested against a real provider: the tests use a local fake provider.

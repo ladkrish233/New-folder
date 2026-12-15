@@ -475,3 +475,9 @@ are not installed.
 ## License
 
 MIT, see [LICENSE](LICENSE).
+
+## LLM gateway
+
+Point any OpenAI client at `<viewer>/o/<org>/p/<project>/gateway/v1` with the project's write token and every call is traced: model list and aliases, load balancing,
+retries, fallbacks, rate limit, daily budget, cache, streaming, and a daily health check that notifies your webhooks. See [docs/gateway.md](docs/gateway.md)
+and, for running it on a server, [docs/deploy.md](docs/deploy.md).
