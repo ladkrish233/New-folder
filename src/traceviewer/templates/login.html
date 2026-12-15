@@ -1,6 +1,7 @@
 {% extends "base.html" %}{% block title %}Sign in - openlogfire{% endblock %}
+{% block bodyclass %}auth{% endblock %}
 {% block body %}
-<section class="authbox"><h1>Sign in</h1>
+<div class="authbrand"><svg class="k" viewBox="0 0 16 16" aria-hidden="true"><path d="M8 1.5l6.5 6.5L8 14.5 1.5 8z"/></svg>openlogfire</div><section class="authbox"><h1>Log in to your account</h1>
 {% if error %}<p class="alert" role="alert">{{ error }}</p>{% endif %}
 <form method="post" action="/login" class="stack">
   <input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="next" value="{{ next }}">

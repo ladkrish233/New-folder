@@ -1,13 +1,6 @@
 {% extends "base.html" %}{% block title %}Settings - {{ org.org_name }}{% endblock %}
 {% block body %}
-<div class="settings"><nav class="tabs side" aria-label="Settings">
-  {% set b = '/o/' ~ org.org_slug ~ '/settings/' %}
-  <a href="{{ b }}projects"{% if section == 'projects' %} aria-current="page"{% endif %}>Projects</a>
-  {% if not local %}{% if can_admin %}<a href="{{ b }}tokens"{% if section == 'tokens' %} aria-current="page"{% endif %}>Tokens</a>
-  <a href="{{ b }}members"{% if section == 'members' %} aria-current="page"{% endif %}>Members</a>{% endif %}
-  <a href="{{ b }}organization"{% if section == 'organization' %} aria-current="page"{% endif %}>Organization</a>{% endif %}
-</nav>
-<section class="pane">
+<div class="settings one"><section class="pane">
 {% if error %}<p class="alert" role="alert">{{ error }}</p>{% endif %}
 
 {% if section == 'projects' %}

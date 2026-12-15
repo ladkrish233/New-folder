@@ -162,14 +162,14 @@ button.danger{color:var(--danger);border-color:var(--line2)}
 .alert{background:color-mix(in srgb,var(--danger) 12%,var(--bg));border:1px solid var(--danger);color:var(--danger);border-radius:8px;padding:8px 12px;margin:0 0 12px}
 .small{font-size:12px}.r{text-align:right}
 .settings{display:grid;grid-template-columns:180px 1fr;gap:28px;max-width:1000px;margin:0 auto;padding:24px 20px}
-.tabs.side{border:0;padding:0;margin:0;height:auto;display:flex;flex-direction:column;gap:2px}.tabs.side a{padding:6px 10px;border-radius:6px;color:var(--muted)}.tabs.side a:hover{background:var(--hover)}
-.tabs.side a[aria-current]{background:var(--sel);color:var(--text);font-weight:600}
+.tabs.setnav{border:0;padding:0;margin:0;height:auto;display:flex;flex-direction:column;gap:2px}.tabs.setnav a{padding:6px 10px;border-radius:6px;color:var(--muted)}.tabs.setnav a:hover{background:var(--hover)}
+.tabs.setnav a[aria-current]{background:var(--sel);color:var(--text);font-weight:600}
 table.grid{width:100%;border-collapse:collapse}table.grid th{text-align:left;color:var(--muted);font-weight:500;padding:6px 8px;border-bottom:1px solid var(--line)}
 table.grid td{padding:8px;border-bottom:1px solid var(--line);vertical-align:middle}table.grid tr.revoked td{opacity:.55}
 .reveal{border:1px solid var(--green);background:color-mix(in srgb,var(--green) 8%,var(--bg));border-radius:8px;padding:12px;margin:0 0 16px}
 .code{position:relative}.code pre{margin:6px 0;padding-right:70px}.code .copy{position:absolute;top:10px;right:8px;height:24px}
 .firstrun{margin:8px 16px;padding:12px 16px;border:1px dashed var(--line2);border-radius:8px;flex:none;max-height:42vh;overflow:auto}.firstrun h2{font-size:14px;margin:0 0 6px}
-@media (max-width:767px){.settings{grid-template-columns:1fr}.tabs.side{flex-direction:row;flex-wrap:wrap}.who{display:none}}
+@media (max-width:767px){.settings{grid-template-columns:1fr}.tabs.setnav{flex-direction:row;flex-wrap:wrap}.who{display:none}}
 /* view-mode toggle, synthetic agent-run row */
 .seg{display:flex;border:1px solid var(--line2);border-radius:8px;overflow:hidden}.seg button{border:0;border-radius:0;height:30px;background:var(--bg)}.seg button[aria-pressed=true]{background:var(--sel);font-weight:600}
 .spanlink.synth{font-weight:600}
@@ -293,3 +293,12 @@ table.grid{border:1px solid var(--bd);border-radius:8px;border-collapse:separate
 @media (max-width:820px){.shell{flex-direction:column}.side{position:static;width:auto;height:auto;flex-direction:row;flex-wrap:wrap;gap:4px 6px;border-right:0;border-bottom:1px solid var(--bd);overflow:visible;padding:8px 10px}.side .proj{margin:0}.navs{flex-direction:row;flex-wrap:wrap;flex:1 0 100%}.ngrp{flex-direction:row;flex-wrap:wrap}.ngrp>summary{display:none}.nl{width:auto}.side .foot{margin:0;border:0;padding:0;flex-direction:row;flex:1 0 auto}.nl.on::before{display:none}
 .cmdk-btn{position:static;transform:none;width:auto;flex:1;min-width:0}.cmdk-btn kbd,.tb-link,.topbar .org .lbl{display:none}.page{padding:16px}body.side-collapsed .side{width:auto}}
 .swt>summary{justify-content:flex-start}.side .proj>summary .lbl{text-align:left;flex:1}.page select,.page input,.filters select{font-size:13px}.filters .inl{font-size:12px}
+
+/* sign-in pages: centred card on a soft gradient (Logfire) */
+body.auth{background:radial-gradient(ellipse 60% 40% at 50% 0,#f7e4f9 0,#f6f1f7 45%,var(--page) 80%)}body.auth .topbar,body.auth .side,body.auth .cmdk{display:none}
+body.auth .content{justify-content:center;align-items:center;padding:24px 0}body.auth .authbox{margin:0;width:min(420px,92vw);background:var(--surface);border:1px solid var(--bd);border-radius:12px;box-shadow:0 10px 36px rgba(0,0,0,.07);padding:28px 32px 24px}
+body.auth .authbrand{display:flex;justify-content:center;align-items:center;gap:10px;font-size:26px;font-weight:600;margin:0 0 20px}.authbrand .k{width:30px;height:30px;fill:var(--brand)}
+.authbox h1{text-align:center;font-size:20px;margin:0 0 16px}.authbox .primary,.authbox .btnlink{width:100%;justify-content:center;height:36px}.authbox .stack label{font-size:13px;color:var(--text);font-weight:500}.authbox input{height:36px}
+body.auth .page{display:flex;flex-direction:column;align-items:center;justify-content:center;max-width:none;margin:0;padding:24px;min-height:100vh}body.auth .content{padding:0}.authbrand .k{fill:var(--brand);stroke:none;width:30px;height:30px}
+.settings{max-width:1100px;margin:0}
+.ngroup2{padding:14px 8px 4px;font-size:11px;font-weight:500;letter-spacing:.07em;text-transform:uppercase;color:var(--muted)}.nl.back{margin:2px 0 0}.settings.one{display:block;max-width:1100px}

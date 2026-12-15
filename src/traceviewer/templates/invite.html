@@ -1,6 +1,7 @@
 {% extends "base.html" %}{% block title %}Accept invite - openlogfire{% endblock %}
+{% block bodyclass %}auth{% endblock %}
 {% block body %}
-<section class="authbox"><h1>Accept invite</h1>
+<div class="authbrand"><svg class="k" viewBox="0 0 16 16" aria-hidden="true"><path d="M8 1.5l6.5 6.5L8 14.5 1.5 8z"/></svg>openlogfire</div><section class="authbox"><h1>Accept invite</h1>
 {% if not inv %}<p class="alert" role="alert">This invite link is invalid or has expired.</p>
 {% else %}
 <p class="muted">Join <b>{{ inv.org_name }}</b> as {{ inv.email }} ({{ inv.role }}).</p>
