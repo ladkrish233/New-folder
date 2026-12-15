@@ -65,7 +65,15 @@
 
   layout();
   var host = views.closest(".center"); host.scrollTop = host.scrollHeight;
-  if (q) q.addEventListener("input", function () { query = q.value.trim().toLowerCase(); layout(); });
+  // Plain text filters the rows as you type; something that reads as an SQL condition is applied on Enter, by the server (?sql=).
+  var SQLISH = /[=<>!]|\b(like|is|in|and|or|not|between)\b/i;
+  if (q) q.addEventListener("input", function () { query = SQLISH.test(q.value) ? "" : q.value.trim().toLowerCase(); layout(); });
+  if (q) q.addEventListener("keydown", function (e) {
+    if (e.key !== "Enter") return;
+    var v = q.value.trim(), u = new URL(location.href);
+    if (SQLISH.test(v)) u.searchParams.set("sql", v); else if (u.searchParams.has("sql") && !v) u.searchParams.delete("sql"); else return;
+    e.preventDefault(); location.href = u.href;
+  });
   if (rangeEl) rangeEl.addEventListener("change", function () { range = +rangeEl.value; layout(); });
   var fs = $("f-svc"), fe = $("f-err"), fa = $("f-all"), mode = $("mode");
   if (mode) mode.addEventListener("click", function (e) {
@@ -83,6 +91,7 @@
   var ex = $("expand"); if (ex) ex.addEventListener("click", function () { rows().forEach(function (r) { open[r.dataset.id] = true; }); layout(); });
   var cl = $("clear"); if (cl) cl.addEventListener("click", function () {
     var q = $("q"); if (q) { q.value = ""; q.dispatchEvent(new Event("input", { bubbles: true })); }
+    var cu = new URL(location.href); if (cu.searchParams.has("sql")) { cu.searchParams.delete("sql"); location.href = cu.href; return; }
     var sv = $("f-svc"); if (sv) { sv.value = ""; sv.dispatchEvent(new Event("change", { bubbles: true })); }
     var er = $("f-err"); if (er && er.checked) { er.checked = false; er.dispatchEvent(new Event("change", { bubbles: true })); }
   });

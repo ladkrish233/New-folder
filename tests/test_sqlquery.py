@@ -215,3 +215,37 @@ def test_overview_pages_are_tenant_scoped_and_listed_in_the_sidebar(srv):
     for label in ("Explore", "AI Inference", "AI Evaluations", "Reliability", "SQL Workbench", "LLMs and providers", "Agents"):
         assert label in page
     assert srv.client().get("/o/acme/p/app/agents").status_code in (303, 401)
+
+
+# -- Live search box: "Search & filter with SQL" ---------------------------------------------------------------------
+def test_live_filters_traces_with_an_sql_condition(srv):
+    _agent_world(srv)
+    srv.store.upsert_spans(srv.pid_b, [sp(500, trace=500, name="invoke_agent theirs", semantic_kind="agent", operation_name="invoke_agent")])
+    a = srv.login("a@x.io")
+    base = "/o/acme/p/app/"
+    assert a.get(base).text.count('<section class="grp"') == 3
+    only_err = a.get(base, params={"sql": "is_exception = 1"}).text
+    assert only_err.count('<section class="grp"') == 1 and "Clear filter" in only_err and 'value="is_exception = 1"' in only_err
+    assert a.get(base, params={"sql": "span_name LIKE 'chat%' AND model = 'gpt-4o'"}).text.count('<section class="grp"') == 3
+    assert a.get(base, params={"sql": "span_name = 'nothing matches'"}).text.count('<section class="grp"') == 0
+    assert "theirs" not in a.get(base, params={"sql": "1 = 1"}).text  # another project's data is not reachable
+
+
+def test_live_sql_errors_are_shown_not_raised_and_input_is_escaped(srv):
+    _agent_world(srv)
+    a = srv.login("a@x.io")
+    base = "/o/acme/p/app/"
+    for bad in ("nonsense (", "1=1); DROP TABLE s0.spans; --", "1=1) UNION SELECT name FROM sqlite_master --", "x" * 3000):
+        r = a.get(base, params={"sql": bad})
+        assert r.status_code == 200 and 'role="alert"' in r.text and r.text.count('<section class="grp"') == 0
+    assert len(srv.store.get_trace(srv.pid, (101).to_bytes(16, "big"))) == 3  # nothing was changed
+    xss = a.get(base, params={"sql": "</textarea><script>alert(1)</script>"}).text
+    assert "<script>alert(1)</script>" not in xss
+    assert a.get(base).status_code == 200 and a.get(base, params={"sql": ""}).text.count('<section class="grp"') == 3
+
+
+def test_live_sql_filter_widens_the_time_range_to_the_24_hours_it_searches(srv):
+    _agent_world(srv)
+    a = srv.login("a@x.io")
+    assert 'data-default="3600"' in a.get("/o/acme/p/app/").text
+    assert 'data-default="86400"' in a.get("/o/acme/p/app/", params={"sql": "is_exception = 1"}).text

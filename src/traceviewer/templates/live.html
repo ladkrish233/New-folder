@@ -4,7 +4,7 @@
 {% block main %}
 <div class="toolbar">
   <kbd class="slash" title="Press / to search">/</kbd>
-  <label class="search"><input type="search" id="q" placeholder="Search your spans..." aria-label="Search spans" autocomplete="off">
+  <label class="search"><input type="search" id="q" placeholder="Search &amp; filter with SQL..." aria-label="Search spans, or filter with an SQL condition" autocomplete="off" value="{{ sql }}" data-sql="{{ 1 if sql else 0 }}" title="Type text to search, or an SQL condition and press Enter, e.g. service_name = 'api' and is_exception = 1">
     <svg class="ic" viewBox="0 0 16 16" aria-hidden="true"><circle cx="7" cy="7" r="4.5"/><path d="M10.5 10.5L14 14"/></svg></label>
   <span class="grow"></span>
   {% if not embed %}<div class="seg" id="mode" role="group" aria-label="View mode"><button type="button" data-all="0" aria-pressed="{{ 'false' if show_all else 'true' }}">Agent runs</button><button type="button" data-all="1" aria-pressed="{{ 'true' if show_all else 'false' }}">All traces</button></div>{% endif %}
@@ -14,6 +14,7 @@
   <button type="button" id="live" class="livepill" aria-pressed="true" title="Pause or resume live updates"><i class="livedot"></i><span id="live-t">Live</span></button>
 
 </div>
+{% if sql_error %}<div class="note err sqlnote" role="alert">{{ sql_error }}</div>{% endif %}{% if sql and not sql_error %}<div class="sqlnote muted small">Showing traces with a span where <code>{{ sql }}</code> (last 24 hours). <a href="{{ base }}/{{ tq }}">Clear filter</a></div>{% endif %}
 <div class="hist" id="hist"><svg id="hist-svg" viewBox="0 0 1000 56" preserveAspectRatio="none" role="img" aria-label="Spans over time"></svg>
   <div class="hist-y"><span id="hist-max">0</span><span>0</span></div><div class="hist-x" id="hist-x"></div></div>
 <div class="status"><span id="status">Showing all records</span><span class="grow"></span>

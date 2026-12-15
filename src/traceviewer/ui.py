@@ -127,21 +127,35 @@ def _facets(request: Request) -> dict:
 
 
 @router.get("/", response_class=HTMLResponse)
-def trace_list(request: Request, theme: str = "", all: int = 0, store: Store = Depends(get_store),
+def trace_list(request: Request, theme: str = "", all: int = 0, sql: str = "", store: Store = Depends(get_store),
                scope: Scope = Depends(ui_scope)):
-    """Live view: newest agent traces (all=1: every trace), oldest first, each collapsed to its root row."""
+    """Live view: newest agent traces (all=1: every trace), oldest first, each collapsed to its root row.
+    ``sql`` is a WHERE condition over the ``records`` view (like Logfire's search bar); it picks the traces that have a matching span."""
     facets = _facets(request)
-    found = store.list_traces(scope.project_id, TraceFilter(agent_only=not all, **facets), LIVE_TRACES)
-    recent = found if facets["sort"] else list(reversed(found))  # time order is oldest first; a score sort keeps its own order
-    groups = [_group(*_rows(spans, bool(all)), spans) for spans in (store.get_trace(scope.project_id, t.trace_id) for t in recent)]
-    first_run = not groups and not store.list_traces(scope.project_id, None, 1)
+    sql, sql_error = sql.strip()[:2000], None
+    if sql:
+        from . import sqlquery
+
+        try:
+            r = sqlquery.run(store, scope.project_id, f"SELECT trace_id, max(start_ns) AS m FROM records WHERE (\n{sql}\n) GROUP BY trace_id ORDER BY m DESC", "24h", LIVE_TRACES, internal=True)
+            ids = [bytes.fromhex(row[0]) for row in r["rows"]]
+        except sqlquery.QueryError as e:
+            ids, sql_error = [], str(e)
+        recent = list(reversed(ids))
+        groups = [_group(*_rows(spans, bool(all)), spans) for spans in (store.get_trace(scope.project_id, t) for t in recent)]
+        groups = [g for g in groups if g["rows"]]
+    else:
+        found = store.list_traces(scope.project_id, TraceFilter(agent_only=not all, **facets), LIVE_TRACES)
+        recent = found if facets["sort"] else list(reversed(found))  # time order is oldest first; a score sort keeps its own order
+        groups = [_group(*_rows(spans, bool(all)), spans) for spans in (store.get_trace(scope.project_id, t.trace_id) for t in recent)]
+    first_run = not groups and not sql and not store.list_traces(scope.project_id, None, 1)
     flash = None
     if first_run:
         m = re.fullmatch(r"token~([A-Za-z0-9_\-]{10,120})", request.cookies.get("olf_flash", ""))
         flash = m.group(1) if m else None
     resp = templates.TemplateResponse(request, "live.html", {
-        "groups": groups, "services": _services(groups), "theme": _theme(theme), "embed": False, "range": "3600", "poll": True,
-        "title": "Live", "expand": False, "show_all": bool(all), "facets": request.query_params, "first_run": first_run, "flash_token": flash,
+        "groups": groups, "services": _services(groups), "theme": _theme(theme), "embed": False, "range": "86400" if sql else "3600", "poll": True,
+        "title": "Live", "expand": False, "show_all": bool(all), "facets": request.query_params, "first_run": first_run, "flash_token": flash, "sql": sql, "sql_error": sql_error,
         "endpoint": f"{request.url.scheme}://{request.url.hostname}:{get_auth(request).config.otlp_port}"})
     if flash:
         resp.delete_cookie("olf_flash", path="/")
