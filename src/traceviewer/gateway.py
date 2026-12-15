@@ -295,8 +295,8 @@ class Gateway:
                     hit = None
             if hit:
                 t = time.time_ns()
-                self._record(project_id, op, body, hit[1], hit[2], t, t, None, None, meta, 0, cached=True)
-                return Reply(hit[1], {"content-type": "application/json", "x-openlogfire-cache": "hit"}, hit[2])
+                tid = self._record(project_id, op, body, hit[1], hit[2], t, t, None, None, meta, 0, cached=True)
+                return Reply(hit[1], {"content-type": "application/json", "x-openlogfire-cache": "hit", **({"x-openlogfire-trace-id": tid} if tid else {})}, hit[2])
         t0 = time.time_ns()
         status, data, err, dep, attempts = self._route(cfg, name, body, path, stream)
         if status is None:
@@ -305,13 +305,13 @@ class Gateway:
         if stream and status < 400:
             return Reply(status, {"content-type": "text/event-stream", "cache-control": "no-cache"},
                          stream=self._relay(project_id, body, status, data, t0, dep, meta, attempts))
-        self._record(project_id, op, body, status, data, t0, time.time_ns(), dep, err, meta, attempts)
+        tid = self._record(project_id, op, body, status, data, t0, time.time_ns(), dep, err, meta, attempts)
         if ckey and status == 200:
             with self._lock:
                 self._cache[ckey] = (now + cfg["cache_ttl_s"], status, data)
                 while len(self._cache) > CACHE_MAX:
                     self._cache.popitem(last=False)
-        return Reply(status, {"content-type": "application/json"}, data)
+        return Reply(status, {"content-type": "application/json", **({"x-openlogfire-trace-id": tid} if tid else {})}, data)
 
     def _relay(self, project_id: int, body: dict, status: int, resp, t0: int, dep: dict, meta: dict, attempts: int) -> Iterator[bytes]:
         """Pass the provider's event stream through, collecting text and usage for the span."""
@@ -343,8 +343,8 @@ class Gateway:
 
     # -- observability --------------------------------------------------------------------------------------
     def _record(self, project_id: int, op: str, req: dict, status: int | None, data: bytes, t0: int, t1: int, dep: dict | None,
-                err: str | None, meta: dict, attempts: int, cached: bool = False) -> None:
-        """Write the call as a span (and its cost to the day's spend). Never raises: observability must not break the proxy."""
+                err: str | None, meta: dict, attempts: int, cached: bool = False) -> str | None:
+        """Write the call as a span (and its cost to the day's spend); returns the trace id. Never raises: observability must not break the proxy."""
         try:
             try:
                 j = json.loads(data) if data else None
@@ -395,8 +395,10 @@ class Gateway:
                     self.ingest.submit_spans([span], project_id, normalize=False)
                 except queue.Full:
                     logger.warning("gateway: ingest queue full, span dropped")
+            return span.trace_id.hex()
         except Exception:
             logger.exception("gateway: recording a call failed")
+        return None
 
 
 # -- health check -------------------------------------------------------------------------------------------

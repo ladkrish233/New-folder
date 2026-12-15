@@ -70,7 +70,7 @@ class Server:
             tok = csrf_of(c.get("/account").text)
 
             def add(req):
-                if req.method not in ("GET", "HEAD") and "/api" in req.url.path and "x-csrf-token" not in req.headers:
+                if req.method not in ("GET", "HEAD") and ("/api" in req.url.path or "/gateway/" in req.url.path) and "x-csrf-token" not in req.headers:
                     req.headers["X-CSRF-Token"] = tok
 
             c.event_hooks["request"].append(add)

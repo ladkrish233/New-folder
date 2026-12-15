@@ -1,0 +1,19 @@
+{% extends "base.html" %}{% block title %}Playground - {{ scope.project_name }}{% endblock %}
+{% block body %}<section class="pane pg" data-base="{{ base }}" data-tq="{{ tq }}">
+<div class="dhead"><h1>Playground</h1><span class="muted">Try a model from your gateway: system prompt, tools and structured output. Every run is a trace.</span></div>
+{% if not models %}<div class="empty"><h2>No models yet</h2><p class="muted">Add a credential and a model on the <a href="{{ base }}/gateway{{ tq }}">Gateway</a> page, then come back.</p></div>
+{% else %}<div class="wb">
+<div class="wb-main">
+<div class="card editor"><div class="ed-head"><label class="inl">Model <select id="model">{% for m in models %}<option>{{ m }}</option>{% endfor %}</select></label>
+<label class="inl">Temperature <input id="temp" value="1" size="3" inputmode="decimal"></label><label class="inl">Max tokens <input id="maxt" value="" size="5" inputmode="numeric" placeholder="auto"></label><span class="grow"></span>
+<details class="menu-d"><summary>Samples</summary><div class="menu"><button type="button" class="ex" data-ex="helpful">Helpful assistant</button><button type="button" class="ex" data-ex="tools">Function calling</button><button type="button" class="ex" data-ex="extract">Structured extraction</button></div></details></div>
+<nav class="seg tabs" role="tablist"><a href="#" data-tab="sys" aria-current="page">System prompt</a><a href="#" data-tab="tools">Tools</a><a href="#" data-tab="schema">Structured output</a></nav>
+<textarea id="t-sys" class="pgbox" rows="4" placeholder="You are a helpful assistant." spellcheck="false"></textarea>
+<textarea id="t-tools" class="pgbox" rows="8" placeholder='[{"type": "function", "function": {"name": "get_weather", "parameters": {"type": "object", "properties": {"city": {"type": "string"}}}}}]' spellcheck="false" hidden></textarea>
+<textarea id="t-schema" class="pgbox" rows="8" placeholder='{"type": "object", "properties": {"name": {"type": "string"}}, "required": ["name"]}' spellcheck="false" hidden></textarea></div>
+<div id="thread" class="thread" aria-live="polite"><p class="muted" id="hint">Start chatting, pick a sample, or build the conversation by hand.</p></div>
+<div class="card editor"><textarea id="msg" rows="3" placeholder="What do you want to try?" aria-label="Message"></textarea>
+<div class="ed-foot"><button class="primary" id="send" type="button"{% if not can_send %} disabled title="Members and above can send"{% endif %}>Send <kbd>Ctrl+Enter</kbd></button><button type="button" id="clear">Clear</button><span class="grow"></span><span id="stat" class="muted small" role="status"></span></div></div>
+<div id="err" class="reveal err" role="alert" hidden></div></div>
+<aside class="wb-side"><h3>How it works</h3><p class="muted small">Requests go through your project's gateway (<code>{{ base }}/gateway/v1</code>), so the provider key stays on the server, limits and fallbacks apply, and each run appears in Live with its tokens and cost.</p></aside></div>{% endif %}
+</section><script src="/static/playground.js?v={{ asset_v }}"></script>{% endblock %}

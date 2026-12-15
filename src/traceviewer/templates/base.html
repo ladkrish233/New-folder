@@ -27,7 +27,7 @@
 <nav class="navs" aria-label="Main"><div class="ngroup">Explore</div>
 {{ nav(b ~ '/' ~ tq, 'Live', 'traces', path == b ~ '/' or path == b or path.startswith(b ~ '/traces') or path.startswith(b ~ '/sessions')) }}{{ nav(b ~ '/agents' ~ tq, 'Agents', 'agents', path.startswith(b ~ '/agents')) }}{{ nav(b ~ '/sql' ~ tq, 'SQL Workbench', 'sql', path.startswith(b ~ '/sql')) }}{{ nav(b ~ '/dashboard' ~ tq, 'Dashboards', 'dashboard', path.startswith(b ~ '/dashboard')) }}{{ nav(b ~ '/users' ~ tq, 'Users', 'users', path.startswith(b ~ '/users')) }}
 <div class="ngroup">AI Inference</div>
-{{ nav(b ~ '/llms' ~ tq, 'LLMs and providers', 'llms', path.startswith(b ~ '/llms')) }}{{ nav(b ~ '/gateway' ~ tq, 'Gateway', 'gateway', path.startswith(b ~ '/gateway')) }}
+{{ nav(b ~ '/llms' ~ tq, 'LLMs and providers', 'llms', path.startswith(b ~ '/llms')) }}{{ nav(b ~ '/playground' ~ tq, 'Playground', 'sql', path.startswith(b ~ '/playground')) }}{{ nav(b ~ '/gateway' ~ tq, 'Gateway', 'gateway', path.startswith(b ~ '/gateway')) }}
 <div class="ngroup">AI Runtime</div>
 {{ nav(b ~ '/prompts' ~ tq, 'Prompts', 'prompts', path.startswith(b ~ '/prompts')) }}
 <div class="ngroup">AI Evaluations</div>

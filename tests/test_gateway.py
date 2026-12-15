@@ -587,3 +587,30 @@ def test_gateway_spans_carry_the_credentials_provider(w, up):
     w.post(chat("fast"))
     t = w.traces()[0]
     assert json.loads(w.srv.store.get_trace(w.pid, t.trace_id)[0].attributes)["gen_ai.system"] == "groq"
+
+
+# -- trace ids and the Playground -----------------------------------------------------------------------------------
+def test_gateway_returns_the_trace_id_of_each_call(w, up, monkeypatch):
+    single(monkeypatch, up())
+    monkeypatch.setenv("OPENLOGFIRE_GATEWAY_CACHE_TTL_S", "60")
+    first, second = w.post(chat()), w.post(chat())
+    tids = {t.trace_id.hex() for t in w.traces()}
+    assert first.headers["x-openlogfire-trace-id"] in tids and second.headers["x-openlogfire-trace-id"] in tids
+    assert first.headers["x-openlogfire-trace-id"] != second.headers["x-openlogfire-trace-id"]
+
+
+def test_playground_page_states_and_session_calls_through_the_gateway(w, up):
+    u = up()
+    a, m, b = w.srv.login("a@x.io"), w.srv.login("m@x.io"), w.srv.login("b@x.io")
+    page = "/o/acme/p/app/playground"
+    assert "No models yet" in a.get(page).text and 'href="/o/acme/p/app/gateway"' in a.get(page).text
+    assert b.get(page).status_code == 404 and b.get("/o/beta/p/app/playground").status_code == 200 and a.get("/o/beta/p/app/playground").status_code == 404
+    cid = a.post(CRED, json={"name": "prod", "base_url": u.url, "key": "k" * 12}).json()["id"]
+    a.post("/o/acme/p/app/api/gateway/models", json={"name": "fast", "credential_id": cid, "model": "real"})
+    html = a.get(page).text
+    assert "<option>fast</option>" in html and "Playground" in html and "Ctrl+Enter" in html
+    assert "<option>fast</option>" in m.get(page).text and 'id="send" type="button">' in m.get(page).text
+    r = a.post("/o/acme/p/app/gateway/v1/chat/completions", json=chat("fast"))  # what the page's script does: a session cookie + the CSRF header
+    assert r.status_code == 200 and r.headers["x-openlogfire-trace-id"] and u.seen[-1][2]["model"] == "real"
+    assert a.post("/o/acme/p/app/gateway/v1/chat/completions", json=chat("fast"), headers={"X-CSRF-Token": "bad"}).status_code == 403
+    assert w.srv.client().get(page).status_code in (303, 401)

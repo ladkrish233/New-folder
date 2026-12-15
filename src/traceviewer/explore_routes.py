@@ -10,8 +10,11 @@ from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import HTMLResponse
 
 from . import sqlquery
+from .gateway import GatewayError
+from .gateway_routes import get_gateway
 from .api import get_store, json_body
 from .auth import Scope, resolve_scope, ui_scope
+from .tenancy import role_at_least
 from .store import Store
 from .ui import _theme, templates
 
@@ -99,3 +102,12 @@ def llms_page(request: Request, theme: str = "", window: str = "24h", tab: str =
     return templates.TemplateResponse(request, "llms.html", {
         "theme": _theme(theme), "models": models, "providers": sorted(providers.values(), key=lambda p: -p["calls"]), "tab": "providers" if tab == "providers" else "models",
         "window": window, "window_labels": WINDOW_LABELS})
+
+
+@router.get("/playground", response_class=HTMLResponse)
+def playground_page(request: Request, theme: str = "", scope: Scope = Depends(ui_scope), gw=Depends(get_gateway)):
+    try:
+        models = gw.model_names(scope.project_id)
+    except GatewayError:
+        models = []
+    return templates.TemplateResponse(request, "playground.html", {"theme": _theme(theme), "models": models, "can_send": role_at_least(scope.role, "member")})
