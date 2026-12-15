@@ -216,3 +216,5 @@ body.embed .side{display:none}
 @media (max-width:820px){body,body.fixed{flex-direction:column}.side{width:auto;height:auto;position:static;flex-direction:row;flex-wrap:wrap;align-items:center;gap:4px 8px;border-right:0;border-bottom:1px solid var(--line);padding:8px 10px;overflow:visible}
 .side .brand{padding:0 6px 0 0}.side .crumb{flex-direction:row;margin:0;flex:1 1 auto}.navs{flex-direction:row;flex-wrap:wrap;flex:1 0 100%;gap:2px}.ngroup,.side .who{display:none}.nl{width:auto}.side .foot{margin:0;padding:0;border:0;flex-direction:row;flex:1 0 auto}
 .side .swt .menu{right:auto;min-width:180px}}
+.content>.page,.content>.authbox{width:100%}
+.import{margin:10px 0}.import summary{cursor:pointer;font-weight:600}.import textarea{width:100%;min-height:150px;font-family:var(--mono);font-size:12px}.import form{margin-top:8px}

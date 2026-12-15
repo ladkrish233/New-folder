@@ -8,11 +8,11 @@
 {% if ds.description %}<p class="muted">{{ ds.description }}</p>{% endif %}
 {% if imported %}<p class="reveal" role="status">Imported {{ imported }} item{{ '' if imported == '1' else 's' }}.</p>{% endif %}
 {% if can_edit %}<details class="import"><summary>Import items (CSV, JSON, JSONL)</summary>
-<form method="post" action="{{ base }}/datasets/{{ ds.id }}/import{{ tq }}"><input type="hidden" name="csrf" value="{{ csrf }}">
+<form method="post" action="{{ base }}/datasets/{{ ds.id }}/import{{ tq }}" class="stack"><input type="hidden" name="csrf" value="{{ csrf }}">
 <p class="muted small">One row per item. Columns / fields: <code>input</code> (or prompt, question, messages) is required; <code>expected_output</code> (or expected, output, answer, completion, response) is optional;
 <code>metadata</code> and any other column are kept as metadata. A cell that holds JSON (<code>{...}</code> or <code>[...]</code>) is stored as JSON. Up to 10,000 rows and 5 MB; a bad row cancels the whole import and is named.</p>
-<label>Format <select name="format" id="import-format"><option value="auto">Detect</option><option value="csv">CSV</option><option value="json">JSON</option><option value="jsonl">JSONL</option></select></label>
-<label>File <input type="file" data-load-into="import-data" accept=".csv,.json,.jsonl,.ndjson,.txt"></label>
+<div class="row-form"><label>Format <select name="format" id="import-format"><option value="auto">Detect</option><option value="csv">CSV</option><option value="json">JSON</option><option value="jsonl">JSONL</option></select></label>
+<label>File <input type="file" data-load-into="import-data" accept=".csv,.json,.jsonl,.ndjson,.txt"></label></div>
 <textarea name="data" id="import-data" rows="8" class="mono" required placeholder="input,expected_output&#10;What is 2+2?,4&#10;Capital of France?,Paris"></textarea>
 <button class="primary" type="submit">Import</button></form></details>{% endif %}
 {% for it in items %}<form method="post" action="{{ base }}/datasets/{{ ds.id }}/items/{{ it.id }}/edit" class="ditem"><input type="hidden" name="csrf" value="{{ csrf }}">
