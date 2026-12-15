@@ -289,3 +289,70 @@ def test_empty_states_and_nav(world):
     d = datasets.create(world.store, world.pa, "empty-set")
     page = world.a.get(f"{A}/datasets/{d['id']}").text
     assert "No items yet" in page and "0 items" in page
+
+
+# -- import ---------------------------------------------------------------------------------------------------
+def _new_ds(world):
+    return world.m.post(f"{A}/api/datasets", json={"name": "imp"}).json()["id"]
+
+
+def _items(world, ds):
+    data = world.m.get(f"{A}/api/datasets/{ds}/export?format=json").json()
+    items = data["items"] if isinstance(data, dict) else data
+    return len(items), items
+
+
+def test_import_csv_with_aliases_json_cells_and_metadata(world):
+    ds = _new_ds(world)
+    csv_text = 'question,answer,topic,metadata\nWhat is 2+2?,4,math,"{""level"": 1}"\n"[{""role"": ""user"", ""content"": ""hi""}]",hello,chat,\n'
+    r = world.m.post(f"{A}/api/datasets/{ds}/import?format=csv", content=csv_text, headers={"content-type": "text/csv"})
+    assert r.status_code == 201 and r.json() == {"imported": 2}
+    n, items = _items(world, ds)
+    assert n == 2 and items[0]["input"] == "What is 2+2?" and items[0]["expected_output"] == "4" and items[0]["metadata"] == {"level": 1, "topic": "math"}
+    assert items[1]["input"] == [{"role": "user", "content": "hi"}] and items[1]["metadata"] == {"topic": "chat"}
+
+
+def test_import_json_jsonl_and_auto_detect(world):
+    ds = _new_ds(world)
+    ok = lambda body, **kw: world.m.post(f"{A}/api/datasets/{ds}/import", content=body, **kw)  # noqa: E731
+    assert ok(json.dumps([{"input": "a", "expected_output": "b"}, {"prompt": "c"}])).json() == {"imported": 2}
+    assert ok(json.dumps({"items": [{"input": {"q": 1}}]})).json() == {"imported": 1}
+    assert ok('{"input": "x"}\n\n{"input": "y", "expected": "z"}\n').json() == {"imported": 2}
+    assert world.m.post(f"{A}/api/datasets/{ds}/import?format=jsonl", content='{"input": "q"}').json() == {"imported": 1}
+    assert _items(world, ds)[0] == 6
+
+
+@pytest.mark.parametrize("body,fmt,msg", [
+    ("", "auto", "nothing to import"), ('[{"expected_output": "x"}]', "json", "row 1: no input"), ('[{"input": "ok"}, 5]', "json", "row 2"),
+    ('input\nok\n\n', "csv", None), ("{bad", "jsonl", "cannot parse"), ('{"a": 1}', "weird", "format must be"), ('{"input": 1}', "csv", None)])
+def test_import_errors_are_named_and_atomic(world, body, fmt, msg):
+    ds = _new_ds(world)
+    r = world.m.post(f"{A}/api/datasets/{ds}/import?format={fmt}", content=body)
+    if msg is None:
+        assert r.status_code in (201, 422)
+        return
+    assert r.status_code == 422 and msg in r.text and _items(world, ds)[0] == 0  # nothing was added
+
+
+def test_import_limits_roles_and_isolation(world):
+    ds = _new_ds(world)
+    big = json.dumps([{"input": "x"}] * 10_001)
+    assert world.m.post(f"{A}/api/datasets/{ds}/import", content=big).status_code == 422
+    assert world.m.post(f"{A}/api/datasets/{ds}/import", content="x" * 5_100_000).status_code == 413
+    assert world.v.post(f"{A}/api/datasets/{ds}/import", content='[{"input": "x"}]').status_code == 403  # viewers cannot write
+    assert world.b.post(f"{A}/api/datasets/{ds}/import", content='[{"input": "x"}]').status_code == 404  # another tenant
+    assert world.m.post(f"{A}/api/datasets/9999/import", content='[{"input": "x"}]').status_code == 404
+    assert _items(world, ds)[0] == 0
+
+
+def test_import_form_loads_text_and_reports_the_count(world):
+    from tenancy_helpers import csrf_of
+    ds = _new_ds(world)
+    page = world.m.get(f"{A}/datasets/{ds}")
+    assert "Import items" in page.text and "Import items" not in world.v.get(f"{A}/datasets/{ds}").text
+    tok = csrf_of(page.text)
+    assert world.m.post(f"{A}/datasets/{ds}/import", data={"csrf": "bad", "data": "input\nx"}).status_code == 403
+    r = world.m.post(f"{A}/datasets/{ds}/import", data={"csrf": tok, "format": "csv", "data": "input,expected_output\nWhat is 2+2?,4\nCapital?,Paris"})
+    assert r.status_code == 303 and "imported=2" in r.headers["location"]
+    assert "Imported 2 items" in world.m.get(r.headers["location"]).text
+    assert world.m.post(f"{A}/datasets/{ds}/import", data={"csrf": tok, "data": "oops"}).status_code in (422,)  # one header only: no rows

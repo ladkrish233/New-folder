@@ -19,6 +19,16 @@
     };
   }
   document.addEventListener("change", function (e) {
+    var f = e.target;
+    if (f && f.hasAttribute && f.hasAttribute("data-load-into") && f.files && f.files[0]) {
+      var box = document.getElementById(f.getAttribute("data-load-into")), file = f.files[0], r = new FileReader();
+      r.onload = function () {
+        if (box) box.value = r.result;
+        var fmt = document.getElementById("import-format"), ext = (file.name.split(".").pop() || "").toLowerCase();
+        if (fmt) fmt.value = ext === "csv" ? "csv" : ext === "json" ? "json" : ext === "jsonl" || ext === "ndjson" ? "jsonl" : "auto";
+      };
+      r.readAsText(file);
+    }
     var sel = e.target;
     if (sel && sel.hasAttribute && sel.hasAttribute("data-presets") && sel.form) {
       var url = sel.form.querySelector('input[name="base_url"]'), opt = sel.options[sel.selectedIndex];

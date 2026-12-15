@@ -8,6 +8,7 @@ caller's ``project_id`` and answers None / False for anything that belongs to an
 from __future__ import annotations
 
 import csv
+import io
 import json
 import time
 from typing import Any, Callable, TextIO
@@ -25,6 +26,10 @@ class DatasetError(ValueError):
 
 class NotFound(DatasetError):
     status = 404
+
+
+class TooLarge(DatasetError):
+    status = 413
 
 
 def _enc(v: Any) -> str | None:
@@ -209,3 +214,101 @@ def export(store: Store, project_id: int, dataset_id: int, fmt: str, fh: TextIO,
     if not w:
         fh.write("]}\n")
     return n
+
+
+# -- import ---------------------------------------------------------------------------------------------------
+IMPORT_MAX_BYTES, IMPORT_MAX_ITEMS = 5_000_000, 10_000
+INPUT_KEYS = ("input", "prompt", "question", "messages")
+OUTPUT_KEYS = ("expected_output", "expected", "output", "answer", "completion", "response")
+_RESERVED = {"metadata", "trace_id", "span_id", "id"}
+
+
+def _cell_value(v):
+    """A CSV cell is text; one that is a JSON object or array becomes that value."""
+    if isinstance(v, str) and v.strip()[:1] in ("{", "["):
+        try:
+            return json.loads(v)
+        except ValueError:
+            pass
+    return v
+
+
+def _records(text: str, fmt: str) -> list[dict]:
+    t = text.lstrip("\ufeff").strip()
+    if not t:
+        raise DatasetError("nothing to import")
+    if fmt == "auto":
+        fmt = "json" if t[0] == "[" else "csv"
+        if t[0] == "{":
+            try:
+                whole = json.loads(t)
+                fmt = "json" if isinstance(whole, dict) and isinstance(whole.get("items"), list) else "jsonl"
+            except ValueError:
+                fmt = "jsonl"
+    try:
+        if fmt == "json":
+            data = json.loads(t)
+            data = data.get("items") if isinstance(data, dict) else data
+            if not isinstance(data, list):
+                raise DatasetError("JSON must be a list of objects (or {\"items\": [...]})")
+            rows = data
+        elif fmt == "jsonl":
+            rows = [json.loads(line) for line in t.splitlines() if line.strip()]
+        elif fmt == "csv":
+            rd = csv.DictReader(io.StringIO(t, newline=""))
+            if not rd.fieldnames:
+                raise DatasetError("the CSV needs a header row")
+            rows = [{k: _cell_value(v) for k, v in r.items() if k} for r in rd]
+        else:
+            raise DatasetError("format must be auto, json, jsonl or csv")
+    except ValueError as e:
+        if isinstance(e, DatasetError):
+            raise
+        raise DatasetError(f"cannot parse the {fmt}: {str(e)[:120]}") from None
+    return rows
+
+
+def parse_import(text: str, fmt: str = "auto") -> list[dict]:
+    """Records -> items ``{input, expected_output, metadata}``. The input is the first of input/prompt/question/messages, the expected
+    output the first of expected_output/expected/output/answer/completion/response, metadata the ``metadata`` field plus any other
+    column. Raises DatasetError naming the first bad row."""
+    if len(text.encode()) > IMPORT_MAX_BYTES:
+        raise TooLarge(f"an import is limited to {IMPORT_MAX_BYTES // 1_000_000} MB")
+    rows = _records(text, fmt)
+    if not rows:
+        raise DatasetError("no rows to import (for CSV the first line is the header)")
+    if len(rows) > IMPORT_MAX_ITEMS:
+        raise DatasetError(f"an import is limited to {IMPORT_MAX_ITEMS} items")
+    items = []
+    for n, r in enumerate(rows, 1):
+        if not isinstance(r, dict):
+            raise DatasetError(f"row {n}: each row must be an object")
+        inp = next((r[k] for k in INPUT_KEYS if r.get(k) not in (None, "")), None)
+        if inp is None:
+            raise DatasetError(f"row {n}: no input (use a field or column named input, prompt, question or messages)")
+        out = next((r[k] for k in OUTPUT_KEYS if r.get(k) not in (None, "")), None)
+        meta = r.get("metadata")
+        used = {*INPUT_KEYS, *OUTPUT_KEYS, *_RESERVED}
+        extra = {k: v for k, v in r.items() if k not in used and v not in (None, "")}
+        if extra:
+            meta = {**(meta if isinstance(meta, dict) else ({"metadata": meta} if meta not in (None, "") else {})), **extra}
+        for v in (inp, out, meta):
+            _enc(v)  # size check
+        items.append({"input": inp, "expected_output": out, "metadata": meta or None})
+    return items
+
+
+def import_items(store: Store, project_id: int, dataset_id: int, text: str, fmt: str = "auto") -> dict | None:
+    """Add every row or none. None: no such dataset here."""
+    if get(store, project_id, dataset_id) is None:
+        return None
+    items = parse_import(text, fmt)
+    now = int(time.time())
+    with store.catalog() as c:
+        have = c.execute("SELECT COUNT(*) FROM dataset_items WHERE dataset_id = ?", (dataset_id,)).fetchone()[0]
+        if have + len(items) > MAX_ITEMS_PER_DATASET:
+            raise DatasetError(f"the dataset would exceed {MAX_ITEMS_PER_DATASET} items")
+        c.executemany("INSERT INTO dataset_items (dataset_id, trace_id, span_id, input, expected_output, metadata, created_at) VALUES (?, NULL, NULL, ?, ?, ?, ?)",
+                      [(dataset_id, _enc(i["input"]), _enc(i["expected_output"]), _enc(i["metadata"]), now) for i in items])
+    return {"imported": len(items)}
+

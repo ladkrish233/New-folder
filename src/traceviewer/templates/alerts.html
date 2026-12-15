@@ -28,7 +28,7 @@
 <label>Type<select name="kind">{% for k, label in kinds.items() %}<option value="{{ k }}">{{ label }}</option>{% endfor %}</select></label>
 <label>URL or addresses<input name="url" size="44" placeholder="https://hooks.slack.com/services/...  or  ops@example.com, oncall@example.com"></label>
 <button class="primary" type="submit">Add channel</button></form>
-<p class="muted small"><b>Slack</b>: an incoming-webhook URL. <b>Teams</b>: a Workflows (or connector) webhook URL. <b>Email</b>: comma-separated addresses, sent through the server\'s SMTP account (Outlook / Microsoft 365 works), or <b>the organization admins</b> without listing anyone. <b>Webhook</b>: signed JSON. Alerts and the gateway health check use these channels. Targets in link-local / metadata ranges are refused. Email needs <code>OPENLOGFIRE_SMTP_HOST</code> on the server.</p>{% endif %}
+<p class="muted small"><b>Slack</b>: an incoming-webhook URL. <b>Teams</b>: a Workflows (or connector) webhook URL. <b>Email</b>: comma-separated addresses, sent through the server's SMTP account (Outlook / Microsoft 365 works), or <b>the organization admins</b> without listing anyone. <b>Webhook</b>: signed JSON. Alerts and the gateway health check use these channels. Targets in link-local / metadata ranges are refused. Email needs <code>OPENLOGFIRE_SMTP_HOST</code> on the server.</p>{% endif %}
 
 <h2>Delivery log</h2>
 <table class="grid"><thead><tr><th>When</th><th>Webhook</th><th>Event</th><th>Status</th><th class="r">Attempts</th><th>Detail</th></tr></thead><tbody>

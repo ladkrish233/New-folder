@@ -349,10 +349,10 @@ def need(ctx, role: str) -> None:
         raise HTTPException(403, "you do not have permission to do that")
 
 
-async def read_form(request: Request) -> dict[str, str]:
+async def read_form(request: Request, limit: int = 65536) -> dict[str, str]:
     """Parse a urlencoded POST body and verify its CSRF token (field `csrf` or header X-CSRF-Token)."""
     body = await request.body()
-    if len(body) > 65536:
+    if len(body) > limit:
         raise HTTPException(413, "request too large")
     data = {k: v[0] for k, v in parse_qs(body.decode("utf-8", "replace"), keep_blank_values=True).items()}
     if not get_auth(request).check_csrf(request, data.get("csrf") or request.headers.get("x-csrf-token", "")):

@@ -346,6 +346,15 @@ async def add_dataset_item(ds_id: int, request: Request, store: Store = Depends(
     return _found(_ds(datasets.add_item, store, scope.project_id, ds_id, tr, sp, b.get("input"), b.get("expected_output"), b.get("metadata")))
 
 
+@router.post("/datasets/{ds_id}/import", status_code=201)
+async def import_dataset(ds_id: int, request: Request, format: str = "auto", store: Store = Depends(get_store), scope: Scope = Depends(writer_scope)) -> dict:
+    """Add items from a CSV, JSON or JSONL body (any content type; up to 5 MB, all rows or none). See docs/features.md."""
+    if int(request.headers.get("content-length") or 0) > datasets.IMPORT_MAX_BYTES + 1000:
+        raise HTTPException(413, "an import is limited to 5 MB")
+    body = (await request.body())[: datasets.IMPORT_MAX_BYTES + 1000].decode("utf-8", "replace")
+    return _found(_ds(datasets.import_items, store, scope.project_id, ds_id, body, format))
+
+
 @router.patch("/datasets/{ds_id}/items/{item_id}")
 async def edit_dataset_item(ds_id: int, item_id: int, request: Request, store: Store = Depends(get_store),
                             scope: Scope = Depends(writer_scope)) -> dict:

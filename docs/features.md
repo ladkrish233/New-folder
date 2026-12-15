@@ -96,3 +96,19 @@ datasets); the catalog `user_version` stays 2 and older databases gain the table
 The Users page lists the ids your app puts on spans. With the client: `with openlogfire.user("alice@example.com"), openlogfire.session("chat-42"): ...`.
 Without it: set `user.id` (or `langfuse.user.id`, `enduser.id`) as a span attribute. Through the gateway: header `x-openlogfire-user` or the OpenAI `user` field.
 
+
+## Importing datasets
+
+On a dataset page, **Import items** takes a CSV, JSON or JSONL file (or pasted text). The same thing over the API:
+`POST /api/datasets/<id>/import?format=auto|csv|json|jsonl` with the file as the request body (member role or a write token; up to 10,000 rows and 5 MB).
+
+```csv
+input,expected_output,topic
+What is 2+2?,4,math
+Capital of France?,Paris,geo
+```
+
+The input is the first of `input`, `prompt`, `question`, `messages`; the expected output is the first of `expected_output`, `expected`, `output`,
+`answer`, `completion`, `response`; `metadata` and every other column are kept as metadata. A cell (or JSON field) holding an object or array is stored as
+JSON, so chat messages import as messages. JSON files are a list of objects or `{"items": [...]}`; JSONL is one object per line. An import is all-or-nothing:
+a bad row cancels it and the error names the row. Imported items can be used by evals like any other.

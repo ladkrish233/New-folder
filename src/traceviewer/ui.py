@@ -177,6 +177,16 @@ def datasets_page(request: Request, theme: str = "", store: Store = Depends(get_
     return templates.TemplateResponse(request, "datasets.html", {"datasets": datasets.list_all(store, scope.project_id), "theme": _theme(theme)})
 
 
+@router.post("/datasets/{ds_id}/import")
+async def import_dataset_form(ds_id: int, request: Request, store: Store = Depends(get_store), scope: Scope = Depends(ui_scope)):
+    data = await read_form(request, limit=datasets.IMPORT_MAX_BYTES * 2)  # urlencoding grows the text
+    need(scope, "member")
+    r = _ds(datasets.import_items, store, scope.project_id, ds_id, data.get("data", ""), data.get("format") or "auto")
+    if r is None:
+        raise HTTPException(404, "dataset not found")
+    return RedirectResponse(f"{scope.base}/datasets/{ds_id}{scope.tq}{'&' if scope.tq else '?'}imported={r['imported']}", 303)
+
+
 @router.post("/datasets")
 async def create_dataset_form(request: Request, store: Store = Depends(get_store), scope: Scope = Depends(ui_scope)):
     need(scope, "member")
@@ -189,7 +199,9 @@ async def create_dataset_form(request: Request, store: Store = Depends(get_store
 def dataset_page(request: Request, ds_id: int, theme: str = "", store: Store = Depends(get_store), scope: Scope = Depends(ui_scope)):
     ds = _dataset_or_404(store, scope, ds_id)
     return templates.TemplateResponse(request, "dataset.html", {"ds": ds, "items": datasets.list_items(store, scope.project_id, ds_id, 200),
-                                                                 "theme": _theme(theme), "can_admin": role_at_least(scope.role, "admin")})
+                                                                 "theme": _theme(theme), "can_admin": role_at_least(scope.role, "admin"),
+                                                                 "can_edit": role_at_least(scope.role, "member"),
+                                                                 "imported": (request.query_params.get("imported") or "")[:8] if (request.query_params.get("imported") or "").isdigit() else None})
 
 
 @router.post("/datasets/{ds_id}/items/{item_id}/edit")
