@@ -9,9 +9,16 @@
   <span class="grow"></span>
   {% if not embed %}<div class="seg" id="mode" role="group" aria-label="View mode"><button type="button" data-all="0" aria-pressed="{{ 'false' if show_all else 'true' }}">Agent runs</button><button type="button" data-all="1" aria-pressed="{{ 'true' if show_all else 'false' }}">All traces</button></div>{% endif %}
   <select id="range" aria-label="Time range" data-default="{{ range }}">
-    <option value="300">Last 5 minutes</option><option value="3600">Last hour</option>
-    <option value="86400">Last 24 hours</option><option value="0">All time</option></select>
-  <details class="filter" id="filter"><summary>Filter</summary><div class="menu">
+    <option value="300">Last 5 minutes</option><option value="900">Last 15 minutes</option><option value="1800">Last 30 minutes</option><option value="3600">Last hour</option>
+    <option value="21600">Last 6 hours</option><option value="86400">Last 24 hours</option><option value="0">All time</option></select>
+  <button type="button" id="live" class="livepill" aria-pressed="true" title="Pause or resume live updates"><i class="livedot"></i><span id="live-t">Live</span></button>
+
+</div>
+<div class="hist" id="hist"><svg id="hist-svg" viewBox="0 0 1000 56" preserveAspectRatio="none" role="img" aria-label="Spans over time"></svg>
+  <div class="hist-y"><span id="hist-max">0</span><span>0</span></div><div class="hist-x" id="hist-x"></div></div>
+<div class="status"><span id="status">Showing all records</span><span class="grow"></span>
+  <button type="button" class="linkbtn act" id="expand">Expand</button><button type="button" class="linkbtn act" id="collapse">Collapse</button><button type="button" class="linkbtn act" id="clear">Clear</button>
+    <details class="filter" id="filter"><summary>Filter</summary><div class="menu">
     <label>Service <select id="f-svc"><option value="">All services</option>
       {% for s in services %}<option>{{ s }}</option>{% endfor %}</select></label>
     <label class="chk"><input type="checkbox" id="f-err"> Errors only</label>
@@ -25,13 +32,7 @@
       <label>Sort <select name="sort"><option value="">Newest</option><option value="score_desc"{% if facets.get('sort') == 'score_desc' %} selected{% endif %}>Score high first</option>
         <option value="score_asc"{% if facets.get('sort') == 'score_asc' %} selected{% endif %}>Score low first</option></select></label>
       <span class="grow"></span><button type="submit">Apply</button> <a class="linkbtn" href="{{ base }}/{{ tq }}">Clear</a></form>{% endif %}
-    {% if embed %}<label class="chk"><input type="checkbox" id="f-all"> Show all spans (incl. HTTP/MCP)</label>{% endif %}</div></details>
-</div>
-<div class="hist" id="hist"><svg id="hist-svg" viewBox="0 0 1000 56" preserveAspectRatio="none" role="img" aria-label="Spans over time"></svg>
-  <div class="hist-y"><span id="hist-max">0</span><span>0</span></div><div class="hist-x" id="hist-x"></div></div>
-<div class="status"><span id="status">Showing all records</span><span class="grow"></span>
-  <button type="button" class="linkbtn" id="collapse">Collapse</button>
-  <button type="button" class="linkbtn" id="live" aria-pressed="true"><span id="live-t">Disconnect</span><i class="livedot"></i></button></div>
+    {% if embed %}<label class="chk"><input type="checkbox" id="f-all"> Show all spans (incl. HTTP/MCP)</label>{% endif %}</div></details></div>
 {% if first_run and not embed %}<div class="firstrun" id="firstrun"><h2>Send your first trace</h2>
 {% if auth_local %}<p class="muted">Project <b>{{ scope.project_name }}</b>. Local mode needs no token.</p>
 {% with token="", project_slug=scope.project_slug %}{% include "_snippet.html" %}{% endwith %}

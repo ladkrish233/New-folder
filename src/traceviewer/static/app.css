@@ -312,3 +312,11 @@ body.auth .page{display:flex;flex-direction:column;align-items:center;justify-co
 .feat{display:grid;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));gap:14px}.feat .card.pad{margin:0}.feat h3{margin:0 0 4px;font-size:14px}.chips{display:flex;gap:6px;flex-wrap:wrap;margin:12px 0 0}.chip{border:1px solid var(--bd);border-radius:999px;padding:2px 10px;font-size:12px;color:var(--muted)}
 .gw .tiles{margin-bottom:16px}
 .meter{height:6px;border-radius:3px;background:var(--line);margin:6px 0 2px;overflow:hidden}.meter i{display:block;height:100%;background:var(--accent)}.meter i.full{background:var(--danger)}.tile small{font-size:11px}
+
+/* live toolbar (Logfire arrangement) */
+.toolbar{display:flex;align-items:center;gap:10px;padding:12px 16px 8px}.toolbar .search{width:min(380px,40vw)}
+.toolbar .seg{display:flex;border:1px solid var(--bd);border-radius:6px;background:var(--surface);overflow:hidden}.toolbar .seg button{border:0;height:32px;padding:0 12px;background:none;font:500 13px var(--font);color:var(--muted);cursor:pointer}.toolbar .seg button[aria-pressed=true]{background:var(--hover);color:var(--text)}
+.toolbar select{height:32px;border:1px solid var(--bd);border-radius:6px;padding:0 10px;background:var(--surface);color:var(--text);font:13px var(--font)}
+.livepill{display:inline-flex;align-items:center;gap:7px;height:32px;padding:0 12px;border:1px solid #6fcf97;border-radius:6px;background:var(--surface);color:#1b7f4b;font:500 13px var(--font);cursor:pointer}.livepill[aria-pressed=false]{border-color:var(--bd);color:var(--muted)}.livepill[aria-pressed=false] .livedot{background:var(--faint);animation:none}
+.hist{margin:0 16px 8px;background:var(--surface);border:1px solid var(--bd);border-radius:8px}.status{display:flex;align-items:center;gap:6px;padding:0 16px 8px}.status .act{color:var(--muted);padding:4px 8px;border-radius:6px;font:500 13px var(--font)}.status .act:hover{background:var(--hover);color:var(--text)}
+.status .filter summary{cursor:pointer;list-style:none;padding:4px 8px;border-radius:6px;color:var(--muted);font:500 13px var(--font)}.status .filter summary:hover{background:var(--hover);color:var(--text)}.status .filter{position:relative}.status .filter .menu{right:0;left:auto}

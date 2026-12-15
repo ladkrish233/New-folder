@@ -79,7 +79,13 @@
   if (fe) fe.addEventListener("change", function () { errOnly = fe.checked; layout(); });
   if (fa) { fa.checked = showAll; fa.addEventListener("change", function () { showAll = fa.checked; refresh(); }); }
   var col = $("collapse"); if (col) col.addEventListener("click", function () { open = {}; rows().forEach(function (r) { open[r.dataset.id] = false; }); layout(); });
-  var lv = $("live"); if (lv) lv.addEventListener("click", function () { live = !live; lv.setAttribute("aria-pressed", String(live)); $("live-t").textContent = live ? "Disconnect" : "Connect"; });
+  var lv = $("live"); if (lv) lv.addEventListener("click", function () { live = !live; lv.setAttribute("aria-pressed", String(live)); $("live-t").textContent = live ? "Live" : "Paused"; });
+  var ex = $("expand"); if (ex) ex.addEventListener("click", function () { rows().forEach(function (r) { open[r.dataset.id] = true; }); layout(); });
+  var cl = $("clear"); if (cl) cl.addEventListener("click", function () {
+    var q = $("q"); if (q) { q.value = ""; q.dispatchEvent(new Event("input", { bubbles: true })); }
+    var sv = $("f-svc"); if (sv) { sv.value = ""; sv.dispatchEvent(new Event("change", { bubbles: true })); }
+    var er = $("f-err"); if (er && er.checked) { er.checked = false; er.dispatchEvent(new Event("change", { bubbles: true })); }
+  });
   addEventListener("keydown", function (e) {
     if (e.key === "/" && q && !/^(INPUT|SELECT|TEXTAREA)$/.test(document.activeElement.tagName)) { e.preventDefault(); q.focus(); }
     if (e.key === "Escape") { if (document.activeElement === q) q.blur(); setOpen(false); }
