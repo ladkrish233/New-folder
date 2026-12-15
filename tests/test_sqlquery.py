@@ -167,3 +167,51 @@ def test_page_renders_examples_reference_and_escapes_the_prefill(srv):
     evil = a.get("/o/acme/p/app/sql", params={"q": "</textarea><script>alert(1)</script>"})
     assert "<script>alert(1)</script>" not in evil.text and "&lt;/textarea&gt;" in evil.text
     assert srv.client().get("/o/acme/p/app/sql").status_code in (303, 401)
+
+
+# -- Agents and LLMs overviews --------------------------------------------------------------------------------------
+def _agent_world(srv):
+    def at(n, trace, name, kind, attrs, **kw):
+        return sp(n, trace=trace, name=name, semantic_kind=kind, attributes=json.dumps(attrs), **kw)
+
+    spans = []
+    for i, (agent, ok) in enumerate([("support-bot", True), ("support-bot", False), ("<script>alert(1)</script>", True)], start=1):
+        t = 100 + i
+        spans += [at(i * 10, t, f"invoke_agent {agent}", "agent", {"gen_ai.agent.name": agent}, operation_name="invoke_agent"),
+                  at(i * 10 + 1, t, "chat gpt-4o", "llm", {"gen_ai.system": "openai"}, model="gpt-4o", tokens_in=10, tokens_out=5, cost=0.001, error=not ok),
+                  at(i * 10 + 2, t, "execute_tool lookup", "tool", {})]
+    srv.store.upsert_spans(srv.pid, spans)
+
+
+def test_agents_page_groups_runs_by_agent_and_escapes_names(srv):
+    _agent_world(srv)
+    a = srv.login("a@x.io")
+    page = a.get("/o/acme/p/app/agents")
+    assert page.status_code == 200 and "support-bot" in page.text and "<script>alert(1)</script>" not in page.text and "&lt;script&gt;" in page.text
+    assert "Query runs" in page.text and "$0.002" in page.text  # support-bot: 2 runs x $0.001 (cost is shown with enough digits)
+    grouped = a.get("/o/acme/p/app/agents", params={"group": "provider", "sort": "cost"}).text
+    assert 'class="grp"' in grouped and ">openai<" in grouped
+    assert "support-bot" not in a.get("/o/acme/p/app/agents", params={"q": "nomatch"}).text and "No agents detected" in a.get("/o/acme/p/app/agents", params={"q": "nomatch"}).text
+    assert a.get("/o/acme/p/app/agents", params={"sort": "evil", "window": "evil", "group": "x"}).status_code == 200  # bad values fall back
+
+
+def test_llms_page_models_and_providers(srv):
+    _agent_world(srv)
+    a = srv.login("a@x.io")
+    models = a.get("/o/acme/p/app/llms").text
+    assert "gpt-4o" in models and "openai" in models and "<th>Model</th>" in models
+    prov = a.get("/o/acme/p/app/llms", params={"tab": "providers"}).text
+    assert "<th>Provider</th>" in prov and "openai" in prov and "<th>Model</th>" not in prov
+    empty = srv.login("b@x.io").get("/o/beta/p/app/llms").text
+    assert "No model calls in the selected window" in empty and "gpt-4o" not in empty
+
+
+def test_overview_pages_are_tenant_scoped_and_listed_in_the_sidebar(srv):
+    _agent_world(srv)
+    b = srv.login("b@x.io")
+    assert b.get("/o/acme/p/app/agents").status_code == 404 and b.get("/o/acme/p/app/llms").status_code == 404
+    assert "support-bot" not in b.get("/o/beta/p/app/agents").text
+    page = srv.login("a@x.io").get("/o/acme/p/app/agents").text
+    for label in ("Explore", "AI Inference", "AI Evaluations", "Reliability", "SQL Workbench", "LLMs and providers", "Agents"):
+        assert label in page
+    assert srv.client().get("/o/acme/p/app/agents").status_code in (303, 401)

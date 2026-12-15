@@ -352,7 +352,7 @@ class Gateway:
                 j = None
             tin, tout = _usage(j)
             model = req.get("model")
-            attrs = {"gen_ai.operation.name": op, "gen_ai.request.model": model, "gen_ai.system": "openlogfire.gateway",
+            attrs = {"gen_ai.operation.name": op, "gen_ai.request.model": model, "gen_ai.system": (dep or {}).get("provider") if (dep or {}).get("provider") not in (None, "custom") else "openlogfire.gateway",
                      "openlogfire.gateway.attempts": attempts}
             if dep is not None:
                 attrs["openlogfire.gateway.deployment"] = _label(dep)

@@ -99,7 +99,7 @@ def _cell(v):
     return v
 
 
-def run(store: Store, project_id: int, sql: str, window: str = "24h", limit: int = 100, explain: bool = False) -> dict:
+def run(store: Store, project_id: int, sql: str, window: str = "24h", limit: int = 100, explain: bool = False, internal: bool = False) -> dict:
     """Execute one SELECT. Returns {columns, rows, truncated, ms, shards}. Raises QueryError."""
     sql = (sql or "").strip().rstrip(";").strip()
     if not sql:
@@ -114,7 +114,8 @@ def run(store: Store, project_id: int, sql: str, window: str = "24h", limit: int
         limit = max(1, min(int(limit), MAX_ROWS))
     except (TypeError, ValueError):
         raise QueryError("limit must be a number") from None
-    _rate(project_id)
+    if not internal:  # pages built on fixed queries are not what the user-facing limit is for
+        _rate(project_id)
     lo_ns = None if WINDOWS[window] is None else time.time_ns() - WINDOWS[window] * 10**9
     months = store.months(project_id)
     if lo_ns is not None:

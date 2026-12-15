@@ -577,3 +577,13 @@ def test_credential_validation(w, up):
     assert a.post(CRED, json={"name": "g", "provider": "groq", "key": "k"}).json()["base_url"] == "https://api.groq.com/openai/v1"  # preset fills the URL
     assert a.post(CRED, json={"name": "g", "provider": "groq"}).status_code == 409
     assert a.post("/o/acme/p/app/api/gateway/models", json={"name": "x", "credential_id": 9999}).status_code == 404
+
+
+def test_gateway_spans_carry_the_credentials_provider(w, up):
+    u = up()
+    a = w.srv.login("a@x.io")
+    cid = a.post(CRED, json={"name": "g", "provider": "groq", "base_url": u.url, "key": "k" * 12}).json()["id"]
+    a.post("/o/acme/p/app/api/gateway/models", json={"name": "fast", "credential_id": cid})
+    w.post(chat("fast"))
+    t = w.traces()[0]
+    assert json.loads(w.srv.store.get_trace(w.pid, t.trace_id)[0].attributes)["gen_ai.system"] == "groq"
