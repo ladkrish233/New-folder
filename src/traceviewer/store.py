@@ -181,6 +181,35 @@ CREATE TABLE IF NOT EXISTS webhooks (
     enabled INTEGER NOT NULL DEFAULT 1,
     created_at INTEGER NOT NULL
 );
+CREATE TABLE IF NOT EXISTS experiments (
+    id INTEGER PRIMARY KEY,
+    project_id INTEGER NOT NULL,
+    dataset_id INTEGER NOT NULL,
+    name TEXT NOT NULL,
+    model TEXT NOT NULL,
+    system_prompt TEXT NOT NULL DEFAULT '',
+    template TEXT NOT NULL DEFAULT '{{input}}',
+    status TEXT NOT NULL DEFAULT 'running',
+    total INTEGER NOT NULL DEFAULT 0,
+    done INTEGER NOT NULL DEFAULT 0,
+    failed INTEGER NOT NULL DEFAULT 0,
+    error TEXT,
+    created_at INTEGER NOT NULL,
+    finished_at INTEGER
+);
+CREATE TABLE IF NOT EXISTS experiment_results (
+    id INTEGER PRIMARY KEY,
+    experiment_id INTEGER NOT NULL,
+    item_id INTEGER NOT NULL,
+    output TEXT,
+    latency_ms INTEGER,
+    tokens_in INTEGER,
+    tokens_out INTEGER,
+    cost REAL,
+    error TEXT,
+    trace_id TEXT,
+    UNIQUE (experiment_id, item_id)
+);
 CREATE TABLE IF NOT EXISTS gateway_limits (
     project_id INTEGER PRIMARY KEY,
     rpm REAL,

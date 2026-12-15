@@ -50,7 +50,7 @@
 <details class="ngrp" open><summary class="ngroup"><span class="t">AI Runtime</span><svg class="ic chv" aria-hidden="true"><use href="#i-chev"/></svg></summary>
 {{ nav(b ~ '/prompts' ~ tq, 'Prompts', 'prompts', path.startswith(b ~ '/prompts')) }}</details>
 <details class="ngrp" open><summary class="ngroup"><span class="t">AI Evaluations</span><svg class="ic chv" aria-hidden="true"><use href="#i-chev"/></svg></summary>
-{{ nav(b ~ '/datasets' ~ tq, 'Datasets', 'datasets', path.startswith(b ~ '/datasets')) }}{{ nav(b ~ '/evals' ~ tq, 'Evals', 'evals', path.startswith(b ~ '/evals')) }}</details>
+{{ nav(b ~ '/datasets' ~ tq, 'Datasets', 'datasets', path.startswith(b ~ '/datasets')) }}{{ nav(b ~ '/experiments' ~ tq, 'Experiments', 'agents', path.startswith(b ~ '/experiments')) }}{{ nav(b ~ '/evals' ~ tq, 'Evals', 'evals', path.startswith(b ~ '/evals')) }}</details>
 <details class="ngrp" open><summary class="ngroup"><span class="t">Reliability</span><svg class="ic chv" aria-hidden="true"><use href="#i-chev"/></svg></summary>
 {{ nav(b ~ '/alerts' ~ tq, 'Alerts', 'alerts', path.startswith(b ~ '/alerts')) }}</details></nav>{% endif %}
 {% elif section is defined and org %}{% set sb = '/o/' ~ org.org_slug ~ '/settings/' %}

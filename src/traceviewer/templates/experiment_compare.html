@@ -1,0 +1,16 @@
+{% extends "base.html" %}{% block title %}Compare experiments - {{ scope.project_name }}{% endblock %}
+{% block body %}<section class="pane">
+<p><a href="{{ base }}/experiments{{ tq }}">&larr; Experiments</a></p>
+<div class="phead"><div><h1>Compare runs</h1><p class="sub">Two runs of the same dataset, item by item.</p></div></div>
+<form method="get" action="{{ base }}/experiments/compare{{ tq }}" class="card pad fgrid slim">{% if scope.token %}<input type="hidden" name="token" value="{{ scope.token }}">{% endif %}
+<label>Run A<select name="a" data-autosubmit>{% for r in runs %}<option value="{{ r.id }}"{% if a and a.id == r.id %} selected{% endif %}>{{ r.name }} ({{ r.model }})</option>{% endfor %}</select></label>
+<label>Run B<select name="b" data-autosubmit>{% for r in runs %}<option value="{{ r.id }}"{% if b and b.id == r.id %} selected{% endif %}>{{ r.name }} ({{ r.model }})</option>{% endfor %}</select></label>
+<div class="factions"><button type="submit">Compare</button></div></form>
+{% if a and b %}<div class="tiles">{% for x, s, k in ((a, sa, 'A'), (b, sb, 'B')) %}<div class="tile"><span>{{ k }}: {{ x.name }}</span><b>{{ s.match_rate ~ '% match' if s.match_rate is not none else x.model }}</b>
+<small class="muted">{{ x.model }} &middot; {{ s.avg_ms ~ ' ms' if s.avg_ms is not none else '-' }} &middot; {{ s.cost|usd }}</small></div>{% endfor %}</div>
+<div class="card tbl"><table class="grid res"><thead><tr><th>#</th><th>Input</th><th>Expected</th><th>A: {{ a.model }}</th><th>B: {{ b.model }}</th></tr></thead><tbody>
+{% for r in rows %}<tr><td>{{ loop.index }}</td><td class="clip" title="{{ r.a.input }}">{{ r.a.input }}</td><td class="clip">{{ r.a.expected if r.a.expected is not none else '-' }}</td>
+{% for c in (r.a, r.b) %}<td class="clip{{ ' err' if c.error }}" title="{{ c.output or c.error or '' }}">{% if c.output is not none %}{{ c.output }}{% elif c.error %}{{ c.error }}{% else %}-{% endif %}
+{% if c.match is true %} <span class="pill llm"><i></i></span>{% elif c.match is false %} <span class="pill exc">x</span>{% endif %}</td>{% endfor %}</tr>{% endfor %}</tbody></table></div>
+{% elif not (a and b) and runs|length > 1 %}<p class="muted">Pick two runs above.</p>{% else %}<p class="muted">You need at least two experiments on the same dataset to compare them.</p>{% endif %}
+</section>{% endblock %}

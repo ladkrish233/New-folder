@@ -112,3 +112,12 @@ The input is the first of `input`, `prompt`, `question`, `messages`; the expecte
 `answer`, `completion`, `response`; `metadata` and every other column are kept as metadata. A cell (or JSON field) holding an object or array is stored as
 JSON, so chat messages import as messages. JSON files are a list of objects or `{"items": [...]}`; JSONL is one object per line. An import is all-or-nothing:
 a bad row cancels it and the error names the row. Imported items can be used by evals like any other.
+
+## Experiments
+
+**Experiments** (AI Evaluations) run every item of a dataset through one model of your gateway and keep each output: choose a dataset, a model, an optional
+system prompt and a user-message template (`{{input}}` is the item's input; items that are already chat-message lists are sent as is). Each item is a gateway
+call, so it is a trace with tokens and cost and obeys the project's limits. The detail page shows progress, the exact-match rate against each item's expected output
+(case and spacing ignored), average latency and cost, and per-item results that link to their traces. **Compare** puts two runs of one dataset side by side.
+Limits: 500 items per run, one running experiment per project, a run stops after five failures in a row, and a server restart marks a running experiment as failed.
+API: `GET/POST /api/experiments`, `GET/DELETE /api/experiments/<id>`.

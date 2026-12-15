@@ -1,0 +1,20 @@
+{% extends "base.html" %}{% block title %}Experiments - {{ scope.project_name }}{% endblock %}
+{% block body %}<section class="pane">
+<div class="phead"><div><h1>Experiments</h1><p class="sub">Run a dataset through a model from your gateway and compare the outputs, latency and cost.</p></div>
+<div class="pacts"><a class="btnlink" href="{{ base }}/datasets{{ tq }}">Datasets</a>{% if items|length > 1 %}<a class="btnlink" href="{{ base }}/experiments/compare{{ tq }}">Compare runs</a>{% endif %}</div></div>
+{% if msg %}<div class="note ok" role="status">{{ msg }}</div>{% endif %}
+<div class="card tbl"><table class="grid"><thead><tr><th>Name</th><th>Dataset</th><th>Model</th><th>Status</th><th class="r">Items</th><th class="r">Match</th><th class="r">Avg latency</th><th class="r">Cost</th></tr></thead><tbody>
+{% for x in items %}<tr><td><a href="{{ base }}/experiments/{{ x.id }}{{ tq }}">{{ x.name }}</a></td><td>{{ x.dataset or '-' }}</td><td class="mono">{{ x.model }}</td>
+<td>{% if x.status == 'done' %}<span class="pill llm"><i></i>done</span>{% elif x.status == 'running' %}<span class="pill tok">running {{ x.done }}/{{ x.total }}</span>{% else %}<span class="pill exc">failed</span>{% endif %}</td>
+<td class="r">{{ x.done }}/{{ x.total }}</td><td class="r">{% if x.match_rate is not none %}{{ x.match_rate }}%{% else %}-{% endif %}</td><td class="r">{{ x.avg_ms ~ ' ms' if x.avg_ms is not none else '-' }}</td><td class="r">{{ x.cost|usd }}</td></tr>
+{% else %}<tr><td colspan="8" class="empty-row">No experiments yet. Pick a dataset and a model below to run the first one.</td></tr>{% endfor %}</tbody></table></div>
+{% if can_run %}{% if datasets and models %}<form method="post" action="{{ base }}/experiments{{ tq }}" class="card pad fgrid"><input type="hidden" name="csrf" value="{{ csrf }}"><h2>New experiment</h2>
+<label>Name<input name="name" required maxlength="100" placeholder="gpt-4o-mini v1"></label>
+<label>Dataset<select name="dataset_id" required>{% for d in datasets %}<option value="{{ d.id }}">{{ d.name }} ({{ d.item_count }})</option>{% endfor %}</select></label>
+<label>Model<select name="model" required>{% for m in models %}<option>{{ m }}</option>{% endfor %}</select></label>
+<label class="wide">System prompt (optional)<textarea name="system_prompt" rows="3" class="pgbox" placeholder="You are a support agent. Answer in one sentence."></textarea></label>
+<label class="wide">User message template (<code>{{ '{{input}}' }}</code> is the item's input)<textarea name="template" rows="3" class="pgbox">{{ '{{input}}' }}</textarea></label>
+<p class="muted small wide">Each item is sent through the gateway, so every call is a trace with tokens and cost and obeys the project's limits. Up to 500 items per run; one run at a time. Items whose input is already a list of chat messages are sent as they are.</p>
+<div class="factions"><button class="primary" type="submit">Run experiment</button></div></form>
+{% else %}<div class="note">To run an experiment you need a <a href="{{ base }}/datasets{{ tq }}">dataset</a> with items and a model on the <a href="{{ base }}/gateway/models{{ tq }}">Gateway</a>.</div>{% endif %}{% endif %}
+</section>{% endblock %}

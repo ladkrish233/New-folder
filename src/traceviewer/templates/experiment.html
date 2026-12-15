@@ -1,0 +1,16 @@
+{% extends "base.html" %}{% block title %}{{ e.name }} - Experiments{% endblock %}
+{% block body %}{% if e.status == 'running' %}<meta http-equiv="refresh" content="2">{% endif %}<section class="pane">
+<p><a href="{{ base }}/experiments{{ tq }}">&larr; Experiments</a></p>
+<div class="phead"><div><h1>{{ e.name }}</h1><p class="sub">{{ e.dataset or 'dataset removed' }} &middot; <code>{{ e.model }}</code> &middot; {{ e.created_at|when }}</p></div>
+<div class="pacts"><a class="btnlink" href="{{ base }}/experiments/compare?a={{ e.id }}{{ ('&amp;token=' ~ scope.token) if scope.token else '' }}">Compare</a>{% if can_admin %}<form method="post" action="{{ base }}/experiments/{{ e.id }}/delete{{ tq }}" class="inline" data-confirm="Delete this experiment and its results?"><input type="hidden" name="csrf" value="{{ csrf }}"><button class="danger" type="submit">Delete</button></form>{% endif %}</div></div>
+{% if e.error %}<div class="note err" role="alert">{{ e.error }}</div>{% endif %}
+<div class="tiles"><div class="tile"><span>Status</span><b>{{ e.status }}</b><small class="muted">{{ e.done }}/{{ e.total }} items{% if e.failed %}, {{ e.failed }} failed{% endif %}</small></div>
+<div class="tile"><span>Exact match</span><b>{{ s.match_rate ~ '%' if s.match_rate is not none else '-' }}</b><small class="muted">{{ s.matches }} of {{ s.graded }} with an expected output</small></div>
+<div class="tile"><span>Avg latency</span><b>{{ s.avg_ms ~ ' ms' if s.avg_ms is not none else '-' }}</b></div><div class="tile"><span>Cost</span><b>{{ s.cost|usd }}</b><small class="muted">{{ s.tokens }} tokens</small></div></div>
+{% if e.system_prompt or e.template != '{{input}}' %}<details class="card pad"><summary>Prompt</summary><pre class="mono">{% if e.system_prompt %}system: {{ e.system_prompt }}\n{% endif %}user: {{ e.template }}</pre></details>{% endif %}
+<div class="card tbl"><table class="grid res"><thead><tr><th>#</th><th>Input</th><th>Expected</th><th>Output</th><th></th><th class="r">Latency</th><th class="r">Tokens</th><th class="r">Cost</th></tr></thead><tbody>
+{% for r in rows %}<tr><td>{{ loop.index }}</td><td class="clip" title="{{ r.input }}">{{ r.input }}</td><td class="clip" title="{{ r.expected or '' }}">{{ r.expected if r.expected is not none else '-' }}</td>
+<td class="clip{{ ' err' if r.error }}" title="{{ r.output or r.error or '' }}">{% if r.pending %}<span class="muted">waiting...</span>{% elif r.error %}{{ r.error }}{% else %}{% if r.trace_id %}<a href="{{ base }}/traces/{{ r.trace_id }}{{ tq }}">{{ r.output }}</a>{% else %}{{ r.output }}{% endif %}{% endif %}</td>
+<td>{% if r.match is true %}<span class="pill llm" title="matches the expected output"><i></i>match</span>{% elif r.match is false %}<span class="pill exc" title="differs from the expected output">differs</span>{% endif %}</td>
+<td class="r">{{ r.latency_ms ~ ' ms' if r.latency_ms is not none else '' }}</td><td class="r">{{ (r.tokens_in or 0) + (r.tokens_out or 0) if r.latency_ms is not none else '' }}</td><td class="r">{{ r.cost|usd if r.cost else '' }}</td></tr>
+{% endfor %}</tbody></table></div></section>{% endblock %}
