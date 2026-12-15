@@ -5,13 +5,14 @@ server. The health page and API are per project (read) with the check-now action
 from __future__ import annotations
 
 from datetime import datetime, timezone
+from urllib.parse import quote
 
 from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse, Response, StreamingResponse
 
 from . import gateway
-from .api import get_store
+from .api import get_store, json_body
 from .auth import Scope, need, read_form, resolve_scope, ui_scope, writer_scope
 from .gateway import Gateway, GatewayError
 from .store import Store
@@ -57,14 +58,14 @@ async def embeddings(request: Request, scope: Scope = Depends(writer_scope), gw:
 @router.get("/gateway/v1/models")
 def models(scope: Scope = Depends(writer_scope), gw: Gateway = Depends(get_gateway)):
     try:
-        names = gw.model_names()
+        names = gw.model_names(scope.project_id)
     except GatewayError as e:
         return _error(e)
     return {"object": "list", "data": [{"id": n, "object": "model", "owned_by": "openlogfire"} for n in names]}
 
 
 def _rows(store: Store, scope: Scope) -> list[dict]:
-    rows = gateway.health_rows(store)
+    rows = gateway.health_rows(store, scope.project_id)
     if scope.role not in ("owner", "admin"):  # provider hosts are for admins; others see the model name
         for r in rows:
             r["target"] = r["target"].split("@", 1)[0]
@@ -80,7 +81,7 @@ def health(store: Store = Depends(get_store), scope: Scope = Depends(resolve_sco
 async def check_now(request: Request, store: Store = Depends(get_store), scope: Scope = Depends(writer_scope)) -> dict:
     need(scope, "admin")
     try:
-        return {"results": await run_in_threadpool(gateway.check_health, store, None, [scope.project_id])}
+        return {"results": await run_in_threadpool(gateway.check_now, store, scope.project_id)}
     except GatewayError as e:
         raise HTTPException(e.status, str(e)) from None
 
@@ -95,14 +96,14 @@ templates.env.filters["utc"] = _when
 @router.get("/gateway", response_class=HTMLResponse)
 def gateway_page(request: Request, theme: str = "", store: Store = Depends(get_store), scope: Scope = Depends(ui_scope)):
     try:
-        cfg, problem = gateway.load_config(), None
+        cfg, problem = gateway.effective_config(store, scope.project_id), None
     except GatewayError as e:
         cfg, problem = {"models": []}, str(e)
     return templates.TemplateResponse(request, "gateway.html", {
         "rows": _rows(store, scope), "names": sorted({d["name"] for d in cfg["models"]}), "configured": bool(cfg["models"]), "problem": problem,
         "limits": {k: cfg.get(k) for k in ("rpm", "daily_budget_usd", "cache_ttl_s", "retries")} if cfg["models"] else {},
-        "can_check": scope.role in ("owner", "admin"), "theme": _theme(theme),
-        "api_base": f"{scope.base}/gateway/v1", "checked": request.query_params.get("checked")})
+        "can_check": scope.role in ("owner", "admin"), "theme": _theme(theme), "models": gateway.list_models(store, scope.project_id, scope.role in ("owner", "admin")),
+        "api_base": f"{scope.base}/gateway/v1", "checked": request.query_params.get("checked"), "msg": (request.query_params.get("msg") or "")[:300]})
 
 
 @router.post("/gateway/check")
@@ -110,7 +111,75 @@ async def gateway_check(request: Request, store: Store = Depends(get_store), sco
     await read_form(request)
     need(scope, "admin")
     try:
-        res = await run_in_threadpool(gateway.check_health, store, None, [scope.project_id])
+        res = await run_in_threadpool(gateway.check_now, store, scope.project_id)
     except GatewayError as e:
         raise HTTPException(e.status, str(e)) from None
     return RedirectResponse(f"{scope.base}/gateway{scope.tq}{'&' if scope.tq else '?'}checked={len(res)}", 303)
+
+
+# -- models: add / test / remove (admins) --------------------------------------------------------------------
+def _gw(fn, *a):
+    try:
+        return fn(*a)
+    except GatewayError as e:
+        raise HTTPException(e.status, str(e)) from None
+
+
+@router.get("/api/gateway/models")
+def api_models(store: Store = Depends(get_store), scope: Scope = Depends(resolve_scope)) -> list[dict]:
+    return gateway.list_models(store, scope.project_id, scope.role in ("owner", "admin"))
+
+
+@router.post("/api/gateway/models", status_code=201)
+async def api_add_model(request: Request, store: Store = Depends(get_store), scope: Scope = Depends(writer_scope)) -> dict:
+    need(scope, "admin")
+    body = await json_body(request)
+    return _gw(gateway.add_model, store, scope.project_id, body)
+
+
+@router.delete("/api/gateway/models/{model_id}", status_code=204)
+def api_remove_model(model_id: int, store: Store = Depends(get_store), scope: Scope = Depends(writer_scope)):
+    need(scope, "admin")
+    if not gateway.remove_model(store, scope.project_id, model_id):
+        raise HTTPException(404, "model not found")
+
+
+@router.post("/api/gateway/models/{model_id}/test")
+async def api_test_model(model_id: int, store: Store = Depends(get_store), scope: Scope = Depends(writer_scope)) -> dict:
+    need(scope, "admin")
+    r = await run_in_threadpool(gateway.probe_model, store, scope.project_id, model_id)
+    if r is None:
+        raise HTTPException(404, "model not found")
+    return r
+
+
+def _back(scope: Scope, msg: str = ""):
+    sep = "&" if scope.tq else "?"
+    return RedirectResponse(f"{scope.base}/gateway{scope.tq}{sep + 'msg=' + quote(msg) if msg else ''}", 303)
+
+
+@router.post("/gateway/models")
+async def ui_add_model(request: Request, store: Store = Depends(get_store), scope: Scope = Depends(ui_scope)):
+    form = await read_form(request)
+    need(scope, "admin")
+    m = _gw(gateway.add_model, store, scope.project_id, form)
+    return _back(scope, f"Added {m['name']}. Use Test to check the key and URL.")
+
+
+@router.post("/gateway/models/{model_id}/delete")
+async def ui_remove_model(model_id: int, request: Request, store: Store = Depends(get_store), scope: Scope = Depends(ui_scope)):
+    await read_form(request)
+    need(scope, "admin")
+    if not gateway.remove_model(store, scope.project_id, model_id):
+        raise HTTPException(404, "model not found")
+    return _back(scope, "Model removed.")
+
+
+@router.post("/gateway/models/{model_id}/test")
+async def ui_test_model(model_id: int, request: Request, store: Store = Depends(get_store), scope: Scope = Depends(ui_scope)):
+    await read_form(request)
+    need(scope, "admin")
+    r = await run_in_threadpool(gateway.probe_model, store, scope.project_id, model_id)
+    if r is None:
+        raise HTTPException(404, "model not found")
+    return _back(scope, f"{r['target']}: ok, {r['latency_ms']} ms" if r["ok"] else f"{r['target']}: FAILED - {r['error']}")

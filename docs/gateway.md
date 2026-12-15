@@ -14,7 +14,17 @@ In local mode (no login) no token is needed: `base_url="http://localhost:8765/ga
 Endpoints: `POST /gateway/v1/chat/completions` (streaming supported), `POST /gateway/v1/embeddings`, `GET /gateway/v1/models`.
 Optional request headers: `traceparent` (the gateway span joins your trace), `x-openlogfire-user`, `x-openlogfire-session`.
 
-## Configure
+## Add models from the UI
+
+On the project's **Gateway** page an admin can **Add a model**: a name (what callers put in `model=`), the provider's base URL, the
+provider's model id, an API key, optional prices and fallbacks. **Test** sends a one-token request to check the URL and key, and each
+model is also covered by the daily health check (failures go to that project's webhooks only). Models added here belong to the
+project and replace a server-wide model of the same name; other projects never see them or their keys.
+The key is stored in the database file in plain text (it must be sent to the provider; same trust as webhook secrets), shown
+only as its last 4 characters, and never returned by the API. Prefer `key_env` in the server config when you can.
+The same actions exist as an API: `GET/POST /api/gateway/models`, `DELETE /api/gateway/models/<id>`, `POST /api/gateway/models/<id>/test`.
+
+## Configure on the server
 
 Simplest: one pass-through provider that receives any model name.
 

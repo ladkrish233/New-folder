@@ -26,6 +26,7 @@ import json
 import logging
 import os
 import queue
+import re
 import threading
 import time
 from collections import OrderedDict, deque
@@ -149,6 +150,121 @@ def _traceparent(h: str | None) -> tuple[bytes, bytes] | None:
     return None
 
 
+# -- models added from the UI/API (per project) ---------------------------------------------------------------
+NAME_OK = re.compile(r"[A-Za-z0-9._:/\-]{1,80}\Z")
+MAX_MODELS = 50
+
+
+def project_models(store: Store, project_id: int) -> list[dict]:
+    with store.catalog() as c:
+        rows = c.execute("SELECT id, name, url, model, key, price_in, price_out, fallbacks FROM gateway_models "
+                         "WHERE project_id = ? AND enabled = 1 ORDER BY id", (project_id,)).fetchall()
+    out = []
+    for r in rows:
+        d = {"id": r["id"], "name": r["name"], "url": r["url"], "key": r["key"]}
+        if r["model"]:
+            d["model"] = r["model"]
+        if r["price_in"] is not None and r["price_out"] is not None:
+            d["price"] = [r["price_in"], r["price_out"]]
+        if fb := json.loads(r["fallbacks"] or "[]"):
+            d["fallbacks"] = fb
+        out.append(d)
+    return out
+
+
+def effective_config(store: Store, project_id: int) -> dict:
+    """The server-wide config plus this project's own models; a project model replaces a server one of the same name."""
+    problem = None
+    try:
+        cfg = load_config()
+    except GatewayError as e:
+        cfg, problem = {**DEFAULTS, "models": []}, e
+    mine = project_models(store, project_id)
+    names = {d["name"] for d in mine}
+    cfg["models"] = mine + [d for d in cfg["models"] if d["name"] not in names]
+    if problem and not mine:
+        raise problem
+    return cfg
+
+
+def _num(v, what: str):
+    if v in (None, ""):
+        return None
+    try:
+        f = float(v)
+    except (TypeError, ValueError):
+        raise GatewayError(f"{what} must be a number", 422) from None
+    if not 0 <= f <= 1_000_000:
+        raise GatewayError(f"{what} must be between 0 and 1000000", 422)
+    return f
+
+
+def list_models(store: Store, project_id: int, admin: bool = False) -> list[dict]:
+    with store.catalog() as c:
+        rows = c.execute("SELECT id, name, url, model, key, price_in, price_out, fallbacks, enabled, created_at FROM gateway_models "
+                         "WHERE project_id = ? ORDER BY id", (project_id,)).fetchall()
+    out = []
+    for r in rows:
+        d = {"id": r["id"], "name": r["name"], "model": r["model"] or r["name"], "price_in": r["price_in"], "price_out": r["price_out"],
+             "fallbacks": json.loads(r["fallbacks"] or "[]"), "enabled": bool(r["enabled"]), "created_at": r["created_at"],
+             "key": ("..." + r["key"][-4:]) if len(r["key"]) >= 12 else ("set" if r["key"] else "none")}  # the key itself is never returned
+        d["url"] = r["url"] if admin else (urlsplit(r["url"]).hostname or "")
+        out.append(d)
+    return out
+
+
+def add_model(store: Store, project_id: int, b: dict) -> dict:
+    name, url = str(b.get("name") or "").strip(), str(b.get("url") or "").strip()
+    if not NAME_OK.match(name):
+        raise GatewayError("name: 1-80 letters, digits or . _ : / -", 422)
+    if urlsplit(url).scheme not in ("http", "https") or not urlsplit(url).hostname:
+        raise GatewayError("url must be an http(s) base URL, e.g. https://api.openai.com/v1", 422)
+    try:
+        netguard.check_url(url)
+    except netguard.Blocked as e:
+        raise GatewayError(f"url is not allowed: {e}", 422) from None
+    key = str(b.get("key") or "")
+    if len(key) > 500:
+        raise GatewayError("key is too long", 422)
+    model = str(b.get("model") or "").strip()
+    if len(model) > 200:
+        raise GatewayError("model is too long", 422)
+    pin, pout = _num(b.get("price_in"), "price_in"), _num(b.get("price_out"), "price_out")
+    if (pin is None) != (pout is None):
+        raise GatewayError("set both prices or neither", 422)
+    fb = b.get("fallbacks") or []
+    if isinstance(fb, str):
+        fb = [x for x in re.split(r"[,\s]+", fb) if x]
+    if not isinstance(fb, list) or len(fb) > 5 or not all(isinstance(x, str) and NAME_OK.match(x) for x in fb):
+        raise GatewayError("fallbacks: up to 5 model names", 422)
+    with store.catalog() as c:
+        if c.execute("SELECT COUNT(*) FROM gateway_models WHERE project_id = ?", (project_id,)).fetchone()[0] >= MAX_MODELS:
+            raise GatewayError(f"at most {MAX_MODELS} models per project", 422)
+        if c.execute("SELECT 1 FROM gateway_models WHERE project_id = ? AND name = ? AND url = ? AND model = ?", (project_id, name, url, model)).fetchone():
+            raise GatewayError("that model is already added", 409)
+        mid = c.execute("INSERT INTO gateway_models (project_id, name, url, model, key, price_in, price_out, fallbacks, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                        (project_id, name, url, model, key, pin, pout, json.dumps(fb), int(time.time()))).lastrowid
+    return next(m for m in list_models(store, project_id, True) if m["id"] == mid)
+
+
+def remove_model(store: Store, project_id: int, model_id: int) -> bool:
+    with store.catalog() as c:
+        return c.execute("DELETE FROM gateway_models WHERE id = ? AND project_id = ?", (model_id, project_id)).rowcount > 0
+
+
+def probe_model(store: Store, project_id: int, model_id: int) -> dict | None:
+    """Probe one of the project's models now and record the result in the health history."""
+    d = next((m for m in project_models(store, project_id) if m["id"] == model_id), None)
+    if d is None:
+        return None
+    status, ms, err = _probe(d)
+    r = {"target": _label(d), "ok": err is None, "http_status": status, "latency_ms": ms, "error": err}
+    with store.catalog() as c:
+        c.execute("INSERT INTO gateway_health (project_id, target, ok, http_status, latency_ms, error, checked_at) VALUES (?, ?, ?, ?, ?, ?, ?)",
+                  (project_id, r["target"], int(r["ok"]), status, ms, err, int(time.time())))
+    return r
+
+
 class Gateway:
     def __init__(self, store: Store, ingest=None):
         self.store, self.ingest = store, ingest
@@ -159,8 +275,8 @@ class Gateway:
         self._cache: OrderedDict = OrderedDict()
 
     # -- routing ------------------------------------------------------------------------------------------
-    def model_names(self) -> list[str]:
-        return sorted({d["name"] for d in load_config()["models"] if d["name"] != "*"})
+    def model_names(self, project_id: int) -> list[str]:
+        return sorted({d["name"] for d in effective_config(self.store, project_id)["models"] if d["name"] != "*"})
 
     def _deployments(self, cfg: dict, name: str, now: float) -> list[dict]:
         ds = [d for d in cfg["models"] if d["name"] == name] or [d for d in cfg["models"] if d["name"] == "*"]
@@ -246,9 +362,9 @@ class Gateway:
             raise GatewayError("'model' is required", 400)
         if op == "chat" and not isinstance(body.get("messages"), list):
             raise GatewayError("'messages' must be a list", 400)
-        cfg = load_config()
+        cfg = effective_config(self.store, project_id)
         if not cfg["models"]:
-            raise GatewayError("the gateway is not configured: set OPENLOGFIRE_GATEWAY_URL or OPENLOGFIRE_GATEWAY_CONFIG", 503)
+            raise GatewayError("the gateway is not configured: add a model on the Gateway page, or set OPENLOGFIRE_GATEWAY_URL / OPENLOGFIRE_GATEWAY_CONFIG", 503)
         if not any(d["name"] in (name, "*") for d in cfg["models"]):
             raise GatewayError(f"model '{name}' is not configured", 404)
         now = time.time()
@@ -393,13 +509,14 @@ def _probe(d: dict) -> tuple[int | None, int | None, str | None]:
     return status, ms, (m or f"HTTP {status}")[:200]
 
 
-def check_health(store: Store, now: float | None = None, notify_projects: list[int] | None = None) -> list[dict]:
-    """Probe every deployment once, record the results (server-level, project_id 0) and notify webhooks.
-    ``notify_projects`` None = every project that has used the gateway and has an enabled webhook."""
+def check_health(store: Store, now: float | None = None, notify_projects: list[int] | None = None, project_id: int = 0) -> list[dict]:
+    """Probe every deployment of one scope once, record the results and notify webhooks. ``project_id`` 0 is the server-wide config
+    (``notify_projects`` None = every project that has used the gateway and has an enabled webhook); otherwise that project's own
+    models, notified to that project only."""
     now = now if now is not None else time.time()
-    cfg = load_config()
+    deployments = load_config()["models"] if project_id == 0 else project_models(store, project_id)
     results = []
-    for d in cfg["models"]:
+    for d in deployments:
         if d.get("health") is False or (d["name"] == "*" and d.get("health") is not True):
             continue
         status, ms, err = _probe(d)
@@ -408,12 +525,14 @@ def check_health(store: Store, now: float | None = None, notify_projects: list[i
         return []
     with store.catalog() as c:
         prev = {r[0]: bool(r[1]) for r in c.execute("SELECT target, ok FROM gateway_health WHERE id IN "
-                                                    "(SELECT MAX(id) FROM gateway_health WHERE project_id = 0 GROUP BY target)")}
+                                                    "(SELECT MAX(id) FROM gateway_health WHERE project_id = ? GROUP BY target)", (project_id,))}
         for r in results:
-            c.execute("INSERT INTO gateway_health (project_id, target, ok, http_status, latency_ms, error, checked_at) VALUES (0, ?, ?, ?, ?, ?, ?)",
-                      (r["target"], int(r["ok"]), r["http_status"], r["latency_ms"], r["error"], int(now)))
-        c.execute("DELETE FROM gateway_health WHERE project_id = 0 AND checked_at < ?", (int(now) - 90 * 86400,))
-        if notify_projects is None:
+            c.execute("INSERT INTO gateway_health (project_id, target, ok, http_status, latency_ms, error, checked_at) VALUES (?, ?, ?, ?, ?, ?, ?)",
+                      (project_id, r["target"], int(r["ok"]), r["http_status"], r["latency_ms"], r["error"], int(now)))
+        c.execute("DELETE FROM gateway_health WHERE project_id = ? AND checked_at < ?", (project_id, int(now) - 90 * 86400))
+        if project_id:
+            notify_projects = [project_id]
+        elif notify_projects is None:
             notify_projects = [r[0] for r in c.execute("SELECT DISTINCT project_id FROM gateway_spend WHERE project_id IN "
                                                        "(SELECT project_id FROM webhooks WHERE enabled = 1)")]
     bad = [r for r in results if not r["ok"]]
@@ -432,24 +551,41 @@ def check_health(store: Store, now: float | None = None, notify_projects: list[i
     return results
 
 
+def check_now(store: Store, project_id: int, now: float | None = None) -> list[dict]:
+    """An admin's "check now": this project's models, plus the server-wide ones unless they were checked in the last minute."""
+    now = now if now is not None else time.time()
+    with store.catalog() as c:
+        last = c.execute("SELECT MAX(checked_at) FROM gateway_health WHERE project_id = 0").fetchone()[0]
+    out = [] if last is not None and now - last < 60 else check_health(store, now, [project_id])
+    return out + check_health(store, now, project_id=project_id)
+
+
 def sweep_health(store: Store, now: float | None = None) -> bool:
-    """Scheduler hook: run the health check when the last one is older than OPENLOGFIRE_GATEWAY_HEALTH_HOURS (default 24; 0 = off)."""
+    """Scheduler hook: run each scope's health check when its last one is older than OPENLOGFIRE_GATEWAY_HEALTH_HOURS (default 24; 0 = off)."""
     now = now if now is not None else time.time()
     try:
         hours = float(os.environ.get("OPENLOGFIRE_GATEWAY_HEALTH_HOURS", "24") or 24)
     except ValueError:
         hours = 24.0
-    if hours <= 0 or not load_config()["models"]:
+    if hours <= 0:
         return False
+    try:
+        scopes = [0] if load_config()["models"] else []
+    except GatewayError:
+        scopes = []
     with store.catalog() as c:
-        last = c.execute("SELECT MAX(checked_at) FROM gateway_health WHERE project_id = 0").fetchone()[0]
-    if last is not None and now - last < hours * 3600:
-        return False
-    check_health(store, now)
-    return True
+        scopes += [r[0] for r in c.execute("SELECT DISTINCT project_id FROM gateway_models WHERE enabled = 1")]
+        last = {r[0]: r[1] for r in c.execute("SELECT project_id, MAX(checked_at) FROM gateway_health GROUP BY project_id")}
+    ran = False
+    for scope in scopes:
+        if last.get(scope) is None or now - last[scope] >= hours * 3600:
+            check_health(store, now, project_id=scope)
+            ran = True
+    return ran
 
 
-def health_rows(store: Store, limit: int = 60) -> list[dict]:
+def health_rows(store: Store, project_id: int | None = None, limit: int = 60) -> list[dict]:
+    """Newest first: the server-wide checks, plus this project's own when ``project_id`` is given."""
     with store.catalog() as c:
         return [dict(r) for r in c.execute("SELECT target, ok, http_status, latency_ms, error, checked_at FROM gateway_health "
-                                            "WHERE project_id = 0 ORDER BY id DESC LIMIT ?", (limit,))]
+                                            "WHERE project_id IN (0, ?) ORDER BY id DESC LIMIT ?", (project_id or 0, limit))]

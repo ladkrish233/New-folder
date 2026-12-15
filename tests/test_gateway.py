@@ -354,4 +354,122 @@ def test_health_api_page_and_check_now_permissions(w, up, monkeypatch, tmp_path)
     assert "Check now" not in m.get("/o/acme/p/app/gateway").text
     tok = csrf_of(page.text)
     assert a.post("/o/acme/p/app/gateway/check", data={"csrf": "bad"}).status_code == 403
-    assert a.post("/o/acme/p/app/gateway/check", data={"csrf": tok}).status_code == 303 and len(u.seen) == 2
+    assert a.post("/o/acme/p/app/gateway/check", data={"csrf": tok}).status_code == 303 and len(u.seen) == 1  # throttled: the server-wide probe ran under a minute ago
+
+
+# -- models added from the UI / API ----------------------------------------------------------------------------
+SECRET = "sk-added-from-ui-ABCDEF123456"
+API = "/o/acme/p/app/api/gateway/models"
+
+
+def added(u, **kw):
+    return {"name": "fast", "url": u.url, "key": SECRET, "model": "real-mini", **kw}
+
+
+def test_added_model_is_used_by_the_proxy_with_its_own_key(w, up):
+    u = up()
+    a = w.srv.login("a@x.io")
+    r = a.post(API, json=added(u, price_in=1, price_out=2))
+    assert r.status_code == 201 and SECRET not in r.text and r.json()["key"].endswith("3456") and r.json()["url"] == u.url
+    assert w.post(chat("fast")).status_code == 200
+    path, auth, body = u.seen[0]
+    assert auth == f"Bearer {SECRET}" and body["model"] == "real-mini"
+    assert w.traces()[0].cost == pytest.approx((7 * 1 + 3 * 2) / 1e6)
+    m = w.c.get(w.base + "/models", headers={"authorization": f"Bearer {w.tok}"}).json()
+    assert [x["id"] for x in m["data"]] == ["fast"]
+
+
+def test_models_are_per_project_and_override_server_ones(w, up, monkeypatch):
+    mine, server = up(), up()
+    single(monkeypatch, server)  # server-wide pass-through
+    w.srv.login("a@x.io").post(API, json=added(mine))
+    w.post(chat("fast"))
+    assert len(mine.seen) == 1 and len(server.seen) == 0  # the project's own model wins for its name
+    w.post(chat("other"))
+    assert len(server.seen) == 1  # anything else still reaches the server-wide provider
+    r = w.c.post("/o/beta/p/app/gateway/v1/chat/completions", content=json.dumps(chat("fast")),
+                 headers={"authorization": f"Bearer {w.tok_b}", "content-type": "application/json"})
+    assert r.status_code == 200 and len(mine.seen) == 1 and len(server.seen) == 2  # beta never reaches acme's provider
+
+
+def test_model_api_permissions_and_idor(w, up):
+    u = up()
+    a, m, b = w.srv.login("a@x.io"), w.srv.login("m@x.io"), w.srv.login("b@x.io")
+    assert m.post(API, json=added(u)).status_code == 403
+    mid = a.post(API, json=added(u)).json()["id"]
+    assert w.c.post("/o/acme/p/app/api/gateway/models", json=added(u), headers={"authorization": f"Bearer {w.tok}"}).status_code == 403  # a write token is not an admin
+    assert b.get(API).status_code == 404 and b.delete(f"{API}/{mid}").status_code == 404
+    b_api = "/o/beta/p/app/api/gateway/models"
+    assert b.delete(f"{b_api}/{mid}").status_code == 404 and b.post(f"{b_api}/{mid}/test").status_code == 404  # another tenant's id
+    assert m.get(API).json()[0]["url"] == "127.0.0.1" and a.get(API).json()[0]["url"] == u.url  # members see the host only
+    assert SECRET not in m.get(API).text + a.get(API).text
+    assert m.delete(f"{API}/{mid}").status_code == 403
+    assert a.delete(f"{API}/{mid}").status_code == 204 and a.get(API).json() == []
+
+
+@pytest.mark.parametrize("patch,status", [
+    ({"name": ""}, 422), ({"name": "bad name!"}, 422), ({"url": "ftp://x/v1"}, 422), ({"url": "not a url"}, 422),
+    ({"url": "http://169.254.169.254/v1"}, 422), ({"price_in": 1}, 422), ({"price_in": "x", "price_out": 1}, 422), ({"price_in": -1, "price_out": 1}, 422),
+    ({"fallbacks": ["a"] * 6}, 422), ({"key": "k" * 501}, 422)])
+def test_model_validation(w, up, patch, status):
+    a = w.srv.login("a@x.io")
+    assert a.post(API, json={**added(up()), **patch}).status_code == status
+    assert a.get(API).json() == []
+
+
+def test_duplicate_model_is_a_conflict(w, up):
+    a, u = w.srv.login("a@x.io"), up()
+    assert a.post(API, json=added(u)).status_code == 201 and a.post(API, json=added(u)).status_code == 409
+    assert a.post(API, json=added(u, model="other-model")).status_code == 201  # same name, other upstream model: balanced together
+
+
+def test_test_button_probes_and_records(w, up):
+    good, bad = up(), up(401)
+    a = w.srv.login("a@x.io")
+    ok_id = a.post(API, json=added(good)).json()["id"]
+    bad_id = a.post(API, json=added(bad, name="broken")).json()["id"]
+    assert a.post(f"{API}/{ok_id}/test").json()["ok"] is True
+    r = a.post(f"{API}/{bad_id}/test").json()
+    assert r["ok"] is False and r["http_status"] == 401 and SECRET not in json.dumps(r)
+    assert good.seen[0][2]["max_tokens"] == 1 and good.seen[0][2]["model"] == "real-mini"
+    assert [x["ok"] for x in gateway.health_rows(w.srv.store, w.pid)] == [0, 1]
+
+
+def test_project_model_health_notifies_only_that_project(w, up):
+    bad = up(500)
+    other_hook = alerts.create_webhook(w.srv.store, w.pid_b, "beta-ops", "http://127.0.0.1:9/hook")
+    webhook(w)
+    w.srv.login("a@x.io").post(API, json=added(bad))
+    assert w.srv.login("a@x.io").post("/o/acme/p/app/api/gateway/health/check", json={}).json()["results"][0]["ok"] is False
+    assert events(w) == ["gateway.unhealthy"] and alerts.deliveries(w.srv.store, w.pid_b) == [] and other_hook
+
+
+def test_scheduler_checks_project_models_daily(w, up):
+    u = up()
+    w.srv.login("a@x.io").post(API, json=added(u))
+    s = Scheduler(w.srv.store, lambda: None)
+    now = time.time()
+    s.tick(now)
+    s.tick(now + 3600)
+    assert len(u.seen) == 1
+    s.tick(now + 25 * 3600)
+    assert len(u.seen) == 2
+
+
+def test_models_ui_add_test_remove_and_key_never_shown(w, up):
+    u = up()
+    a, m = w.srv.login("a@x.io"), w.srv.login("m@x.io")
+    page = a.get("/o/acme/p/app/gateway")
+    tok = csrf_of(page.text)
+    form = {"name": "fast", "url": u.url, "model": "real-mini", "key": SECRET, "price_in": "0.15", "price_out": "0.6", "fallbacks": "smart"}
+    assert a.post("/o/acme/p/app/gateway/models", data={**form, "csrf": "bad"}).status_code == 403
+    assert m.post("/o/acme/p/app/gateway/models", data={**form, "csrf": csrf_of(m.get("/o/acme/p/app/gateway").text)}).status_code == 403
+    assert a.post("/o/acme/p/app/gateway/models", data={**form, "csrf": tok}).status_code == 303
+    page = a.get("/o/acme/p/app/gateway")
+    assert "real-mini" in page.text and "...3456" in page.text and SECRET not in page.text and "Add a model" in page.text
+    assert "Add a model" not in m.get("/o/acme/p/app/gateway").text and SECRET not in m.get("/o/acme/p/app/gateway").text
+    mid = a.get(API).json()[0]["id"]
+    r = a.post(f"/o/acme/p/app/gateway/models/{mid}/test", data={"csrf": tok})
+    assert r.status_code == 303 and "ok" in a.get(r.headers["location"]).text and len(u.seen) == 1
+    assert a.post(f"/o/acme/p/app/gateway/models/{mid}/delete", data={"csrf": tok}).status_code == 303
+    assert a.get(API).json() == []

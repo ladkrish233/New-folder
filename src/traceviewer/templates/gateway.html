@@ -4,6 +4,24 @@
 {% if problem %}<p class="pill exc">{{ problem }}</p>{% endif %}
 {% if not configured %}<p class="muted">Not configured. Set <code>OPENLOGFIRE_GATEWAY_URL</code> (and <code>OPENLOGFIRE_GATEWAY_KEY</code>) on the server, or point <code>OPENLOGFIRE_GATEWAY_CONFIG</code> at a model list file. See docs/gateway.md.</p>
 {% else %}<p class="muted small">Models: {% for n in names %}<code>{{ n }}</code> {% endfor %}{% if limits.rpm %}&middot; {{ limits.rpm|int }} requests/min{% endif %}{% if limits.daily_budget_usd %}&middot; budget ${{ limits.daily_budget_usd }}/day{% endif %}{% if limits.cache_ttl_s %}&middot; cache {{ limits.cache_ttl_s|int }}s{% endif %}</p>{% endif %}
+{% if msg %}<p class="reveal" role="status">{{ msg }}</p>{% endif %}
+<h2>Models</h2>
+<table class="grid"><thead><tr><th>Name</th><th>Provider</th><th>Model</th><th>Key</th><th class="r">Price / 1M tokens</th><th>Fallbacks</th><th></th></tr></thead><tbody>
+{% for m in models %}<tr><td><code>{{ m.name }}</code></td><td class="mono">{{ m.url }}</td><td class="mono">{{ m.model }}</td><td class="mono">{{ m.key }}</td>
+<td class="r">{% if m.price_in is not none %}${{ m.price_in }} in / ${{ m.price_out }} out{% endif %}</td><td>{{ m.fallbacks|join(', ') }}</td>
+<td class="r">{% if can_check %}<form method="post" action="{{ base }}/gateway/models/{{ m.id }}/test{{ tq }}" class="inline"><input type="hidden" name="csrf" value="{{ csrf }}"><button type="submit">Test</button></form>
+<form method="post" action="{{ base }}/gateway/models/{{ m.id }}/delete{{ tq }}" class="inline" data-confirm="Remove model {{ m.name }}?"><input type="hidden" name="csrf" value="{{ csrf }}"><button class="danger" type="submit">Remove</button></form>{% endif %}</td></tr>
+{% else %}<tr><td colspan="7" class="muted">No models added here{% if configured %}; the server-wide ones above are used{% endif %}.</td></tr>{% endfor %}</tbody></table>
+{% if can_check %}<h3>Add a model</h3>
+<form method="post" action="{{ base }}/gateway/models{{ tq }}" class="row-form"><input type="hidden" name="csrf" value="{{ csrf }}">
+<label>Name<input name="name" required maxlength="80" placeholder="fast" title="what callers put in model="></label>
+<label>Base URL<input name="url" type="url" required size="34" placeholder="https://api.openai.com/v1"></label>
+<label>Provider model<input name="model" maxlength="200" placeholder="gpt-4o-mini (blank = same as name)"></label>
+<label>API key<input name="key" type="password" autocomplete="off" maxlength="500" placeholder="sk-..."></label>
+<label>Price in<input name="price_in" size="6" inputmode="decimal" placeholder="0.15"></label><label>Price out<input name="price_out" size="6" inputmode="decimal" placeholder="0.60"></label>
+<label>Fallbacks<input name="fallbacks" size="16" placeholder="smart, backup"></label>
+<button class="primary" type="submit">Add model</button></form>
+<p class="muted small">Any OpenAI-compatible endpoint (OpenAI, Azure OpenAI, Gemini's OpenAI endpoint, Groq, Together, Ollama, vLLM, LiteLLM...). Prices are USD per 1M tokens and are optional. The key is stored on the server in the database file (same trust as the webhook secrets), shown only as its last 4 characters, and never sent to callers. Several models with the same name share the load.</p>{% endif %}
 <h2>Use it</h2>
 <p class="muted small">Any OpenAI-compatible client. The API key is this project's write token; the provider key never leaves the server. Every call becomes a trace.</p>
 <div class="code"><pre id="code-gw">from openai import OpenAI
