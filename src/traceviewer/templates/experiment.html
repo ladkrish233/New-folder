@@ -1,7 +1,7 @@
 {% extends "base.html" %}{% block title %}{{ e.name }} - Experiments{% endblock %}
 {% block body %}{% if e.status == 'running' %}<meta http-equiv="refresh" content="2">{% endif %}<section class="pane">
 <p><a href="{{ base }}/experiments{{ tq }}">&larr; Experiments</a></p>
-<div class="phead"><div><h1>{{ e.name }}</h1><p class="sub">{{ e.dataset or 'dataset removed' }} &middot; <code>{{ e.model }}</code> &middot; {{ e.created_at|when }}</p></div>
+<div class="phead"><div><h1>{{ e.name }}</h1><p class="sub">{{ e.dataset or 'dataset removed' }} &middot; <code>{{ e.model }}</code> &middot; {{ (e.created_at * 1000000000)|when }}</p></div>
 <div class="pacts"><a class="btnlink" href="{{ base }}/experiments/compare?a={{ e.id }}{{ ('&amp;token=' ~ scope.token) if scope.token else '' }}">Compare</a>{% if can_admin %}<form method="post" action="{{ base }}/experiments/{{ e.id }}/delete{{ tq }}" class="inline" data-confirm="Delete this experiment and its results?"><input type="hidden" name="csrf" value="{{ csrf }}"><button class="danger" type="submit">Delete</button></form>{% endif %}</div></div>
 {% if e.error %}<div class="note err" role="alert">{{ e.error }}</div>{% endif %}
 <div class="tiles"><div class="tile"><span>Status</span><b>{{ e.status }}</b><small class="muted">{{ e.done }}/{{ e.total }} items{% if e.failed %}, {{ e.failed }} failed{% endif %}</small></div>

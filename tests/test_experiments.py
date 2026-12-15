@@ -184,3 +184,11 @@ def test_page_escapes_telemetry_text_and_the_running_page_refreshes(w):
     experiments._active.add(eid)
     assert 'http-equiv="refresh"' in w.a.get(f"/o/acme/p/app/experiments/{eid}").text
     experiments._active.discard(eid)
+
+
+def test_detail_page_shows_the_real_creation_date(w):
+    ds = w.dataset(ROWS)
+    eid = w.run(ds).json()["id"]
+    w.wait(eid)
+    html = w.a.get(f"/o/acme/p/app/experiments/{eid}").text
+    assert "1970" not in html and str(time.gmtime().tm_year) in html
