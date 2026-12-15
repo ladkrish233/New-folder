@@ -54,7 +54,7 @@ def install(app: FastAPI, config: Config, browser: bool = True) -> None:
         if not browser:
             return resp
         h = resp.headers
-        h.setdefault("Referrer-Policy", "no-referrer")
+        h.setdefault("Referrer-Policy", "same-origin")  # not no-referrer: browsers then send Origin: null on same-origin form posts
         h.setdefault("X-Content-Type-Options", "nosniff")
         if config.cookie_secure:
             h.setdefault("Strict-Transport-Security", "max-age=31536000")

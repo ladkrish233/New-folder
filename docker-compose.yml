@@ -1,20 +1,31 @@
+# openlogfire: one container, SQLite on a volume. Quick start:
+#   cp .env.example .env     # set OPENLOGFIRE_SECRET_KEY and the INIT_* admin
+#   docker compose up -d     # UI on http://127.0.0.1:8080, OTLP on http://127.0.0.1:4318
+#   docker compose --profile proxy up -d   # adds automatic HTTPS (Caddy); set SITE_ADDRESS in .env
 services:
   traceviewer:
-    image: ghcr.io/ladkrish233/openlogfire:latest
+    image: ${OPENLOGFIRE_IMAGE:-ghcr.io/ladkrish233/openlogfire:latest}
     build: .
     ports:
-      - "127.0.0.1:8080:8080"
-      - "127.0.0.1:4318:4318"
+      - "${BIND_ADDRESS:-127.0.0.1}:${UI_PORT:-8080}:8080"
+      - "${BIND_ADDRESS:-127.0.0.1}:${OTLP_PORT:-4318}:4318"
     environment:
       OTLP_LISTEN_ADDR: "0.0.0.0:4318"
       UI_LISTEN_ADDR: "0.0.0.0:8080"
       DB_PATH: "/data/traces.db"
-      RETENTION_DAYS: ""
-      MAX_BYTES: ""
-      # Server mode (login, organizations, projects, tokens); see README. Uncomment and set a secret:
-      # OPENLOGFIRE_AUTH: "1"
-      # OPENLOGFIRE_SECRET_KEY: "change-me"
-      # OPENLOGFIRE_COOKIE_SECURE: "1"   # when served over HTTPS
+      RETENTION_DAYS: "${RETENTION_DAYS:-}"
+      MAX_BYTES: "${MAX_BYTES:-}"
+      OPENLOGFIRE_AUTH: "1"
+      OPENLOGFIRE_SECRET_KEY: "${OPENLOGFIRE_SECRET_KEY:?set OPENLOGFIRE_SECRET_KEY in .env (see .env.example)}"
+      OPENLOGFIRE_PUBLIC_URL: "${OPENLOGFIRE_PUBLIC_URL:-}"
+      OPENLOGFIRE_COOKIE_SECURE: "${OPENLOGFIRE_COOKIE_SECURE:-0}"
+      OPENLOGFIRE_INIT_EMAIL: "${OPENLOGFIRE_INIT_EMAIL:-}"
+      OPENLOGFIRE_INIT_PASSWORD: "${OPENLOGFIRE_INIT_PASSWORD:-}"
+      OPENLOGFIRE_INIT_ORG: "${OPENLOGFIRE_INIT_ORG:-}"
+      OPENLOGFIRE_INIT_PROJECT: "${OPENLOGFIRE_INIT_PROJECT:-}"
+      OPENLOGFIRE_JUDGE_URL: "${OPENLOGFIRE_JUDGE_URL:-}"
+      OPENLOGFIRE_JUDGE_KEY: "${OPENLOGFIRE_JUDGE_KEY:-}"
+      OPENLOGFIRE_OUTBOUND_ALLOW: "${OPENLOGFIRE_OUTBOUND_ALLOW:-}"
     volumes:
       - traceviewer-data:/data
     healthcheck:
@@ -28,5 +39,22 @@ services:
       retries: 3
     restart: unless-stopped
 
+  caddy:
+    profiles: ["proxy"]
+    image: caddy:2.8.4-alpine
+    depends_on:
+      traceviewer:
+        condition: service_healthy
+    ports:
+      - "80:80"
+      - "443:443"
+    environment:
+      SITE_ADDRESS: "${SITE_ADDRESS:-localhost}"  # your domain for the proxy profile
+    volumes:
+      - ./deploy/Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy-data:/data
+    restart: unless-stopped
+
 volumes:
   traceviewer-data:
+  caddy-data:

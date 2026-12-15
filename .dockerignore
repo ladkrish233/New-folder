@@ -21,3 +21,5 @@ docs
 *.md
 !README.md
 client
+.env
+deploy

@@ -13,3 +13,4 @@ dist/
 traces.db
 *.db
 *.db-journal
+.env

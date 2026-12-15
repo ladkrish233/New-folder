@@ -1,0 +1,5 @@
+# Automatic HTTPS in front of openlogfire. Ingest (/v1/traces) is served on the same UI port, so one upstream is enough.
+{$SITE_ADDRESS} {
+	encode zstd gzip
+	reverse_proxy traceviewer:8080
+}

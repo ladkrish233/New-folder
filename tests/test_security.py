@@ -166,7 +166,7 @@ def test_security_headers(tmp_path):
     s, base, _ = _setup(tmp_path)
     m = s.login("member@x.io")
     r = m.get(f"{base}/")
-    assert r.headers["referrer-policy"] == "no-referrer"
+    assert r.headers["referrer-policy"] == "same-origin"
     assert r.headers["x-content-type-options"] == "nosniff"
     assert r.headers["x-frame-options"] == "DENY"
     csp = r.headers["content-security-policy"]

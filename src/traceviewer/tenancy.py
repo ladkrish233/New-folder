@@ -129,6 +129,9 @@ class Accounts:
             return out
 
     # -- users --------------------------------------------------------------------------------
+    def has_users(self) -> bool:
+        return self._c.execute("SELECT 1 FROM users LIMIT 1").fetchone() is not None
+
     def create_user(self, email: str, password: str, must_change: bool = False) -> int:
         """``must_change``: the password is a temporary one an admin chose; the user must replace it at first sign-in."""
         email = email.strip().lower()

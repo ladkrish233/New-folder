@@ -104,6 +104,11 @@ def main(argv: Sequence[str] | None = None, *, server=None) -> int:
     config = load_config()
 
     if args.command == "serve":
+        if config.auth:
+            from .admin_cli import bootstrap
+
+            if msg := bootstrap(config.db_path):
+                print(msg)
         (server or UvicornServer()).serve(config)
         return 0
 
