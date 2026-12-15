@@ -177,8 +177,13 @@ CREATE TABLE IF NOT EXISTS webhooks (
     name TEXT NOT NULL,
     url TEXT NOT NULL,
     secret TEXT NOT NULL,
+    kind TEXT NOT NULL DEFAULT 'webhook',
     enabled INTEGER NOT NULL DEFAULT 1,
     created_at INTEGER NOT NULL
+);
+CREATE TABLE IF NOT EXISTS gateway_settings (
+    project_id INTEGER PRIMARY KEY,
+    health_hours REAL NOT NULL
 );
 CREATE TABLE IF NOT EXISTS alert_rules (
     id INTEGER PRIMARY KEY,
@@ -460,10 +465,20 @@ class Store:
         from .migrate_storage import ensure_layout  # late: it imports this module
 
         self.migration = ensure_layout(self, delete_backup)  # result dict when this open migrated a legacy file
+        self._ensure_columns()
         self._reconcile()
         self._upgrade_shards()
 
     # -- catalog ---------------------------------------------------------------------------------
+    def _ensure_columns(self) -> None:
+        """Columns added after a catalog was first created (CREATE TABLE IF NOT EXISTS does not add them)."""
+        with self._reg_lock:
+            if "kind" not in {r[1] for r in self._reg.execute("PRAGMA table_info(webhooks)")}:
+                try:
+                    self._reg.execute("ALTER TABLE webhooks ADD COLUMN kind TEXT NOT NULL DEFAULT 'webhook'")
+                except sqlite3.OperationalError:  # another opener added it first
+                    pass
+
     def _connect(self) -> sqlite3.Connection:
         self.data_dir.mkdir(parents=True, exist_ok=True)
         conn = sqlite3.connect(self.db_path, timeout=5.0, isolation_level=None, check_same_thread=False)  # FastAPI threadpool reads

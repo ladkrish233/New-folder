@@ -70,3 +70,25 @@ Webhooks, the eval judge and OIDC discovery all go through one guard (`traceview
   off by default so a self-hosted model server on the LAN works).
 
 A webhook URL is checked when it is created and again on every attempt.
+
+## Notification channels (Slack, Teams, email, org admins)
+
+A channel is where alerts and the gateway health check are sent. Add them on the **Alerts** page (or `POST /api/webhooks` with `"kind"`):
+
+| Type | Target | What is sent |
+|---|---|---|
+| `webhook` | URL | signed JSON (HMAC), as described above |
+| `slack` | incoming-webhook URL | `{"text": "..."}` |
+| `teams` | Workflows (or connector) webhook URL | an Adaptive Card message, plus `text` for older connectors |
+| `email` | up to 10 addresses | plain-text email through the server's SMTP account |
+| `admins` | none | email to every active owner and admin of the project's organization |
+
+Email needs the server's SMTP settings (`OPENLOGFIRE_SMTP_HOST`, `_PORT`, `_SECURITY` = starttls/ssl/none, `_USER`, `_PASSWORD` or `_PASSWORD_FILE`,
+`_FROM`); Outlook / Microsoft 365 uses `smtp.office365.com`, port 587, starttls. Without a host, `email` and `admins` channels cannot be created. A failed
+send is retried with backoff like any delivery and shown in the delivery log. Tested only against local fake receivers and a fake SMTP server, not against
+Slack, Teams, Outlook or a real relay: send a test from the page first (the Teams card format in particular follows Microsoft's documented Workflows
+shape, unverified here).
+
+**Health check interval.** On the Gateway page an admin sets how often the models are checked (hours, 0 = off; default 24 or
+`OPENLOGFIRE_GATEWAY_HEALTH_HOURS`). Failures and recoveries go to the project's channels.
+

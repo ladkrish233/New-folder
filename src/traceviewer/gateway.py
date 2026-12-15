@@ -474,15 +474,35 @@ def check_now(store: Store, project_id: int, now: float | None = None) -> list[d
     return out + check_health(store, now, project_id=project_id)
 
 
+def health_hours(store: Store, project_id: int = 0) -> float:
+    """Hours between automatic checks (0 = off): the project's own setting, else OPENLOGFIRE_GATEWAY_HEALTH_HOURS (default 24)."""
+    try:
+        default = float(os.environ.get("OPENLOGFIRE_GATEWAY_HEALTH_HOURS", "24") or 24)
+    except ValueError:
+        default = 24.0
+    if project_id:
+        with store.catalog() as c:
+            r = c.execute("SELECT health_hours FROM gateway_settings WHERE project_id = ?", (project_id,)).fetchone()
+        if r:
+            return r[0]
+    return default
+
+
+def set_health_hours(store: Store, project_id: int, hours) -> float:
+    try:
+        h = float(hours)
+    except (TypeError, ValueError):
+        raise GatewayError("hours must be a number", 422) from None
+    if h != 0 and not 1 <= h <= 168:
+        raise GatewayError("hours must be 0 (off) or between 1 and 168", 422)
+    with store.catalog() as c:
+        c.execute("INSERT INTO gateway_settings (project_id, health_hours) VALUES (?, ?) ON CONFLICT (project_id) DO UPDATE SET health_hours = excluded.health_hours", (project_id, h))
+    return h
+
+
 def sweep_health(store: Store, now: float | None = None) -> bool:
     """Scheduler hook: run each scope's health check when its last one is older than OPENLOGFIRE_GATEWAY_HEALTH_HOURS (default 24; 0 = off)."""
     now = now if now is not None else time.time()
-    try:
-        hours = float(os.environ.get("OPENLOGFIRE_GATEWAY_HEALTH_HOURS", "24") or 24)
-    except ValueError:
-        hours = 24.0
-    if hours <= 0:
-        return False
     try:
         scopes = [0] if load_config()["models"] else []
     except GatewayError:
@@ -492,7 +512,8 @@ def sweep_health(store: Store, now: float | None = None) -> bool:
         last = {r[0]: r[1] for r in c.execute("SELECT project_id, MAX(checked_at) FROM gateway_health GROUP BY project_id")}
     ran = False
     for scope in scopes:
-        if last.get(scope) is None or now - last[scope] >= hours * 3600:
+        hours = health_hours(store, scope)
+        if hours > 0 and (last.get(scope) is None or now - last[scope] >= hours * 3600):
             check_health(store, now, project_id=scope)
             ran = True
     return ran

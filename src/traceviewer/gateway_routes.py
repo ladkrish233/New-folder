@@ -105,7 +105,7 @@ def gateway_page(request: Request, theme: str = "", store: Store = Depends(get_s
         "limits": {k: cfg.get(k) for k in ("rpm", "daily_budget_usd", "cache_ttl_s", "retries")} if cfg["models"] else {},
         "can_check": scope.role in ("owner", "admin"), "theme": _theme(theme), "models": gateway_models.list_models(store, scope.project_id, scope.role in ("owner", "admin")),
         "credentials": gateway_models.list_credentials(store, scope.project_id, scope.role in ("owner", "admin")), "presets": gateway_models.PRESETS,
-        "api_base": f"{scope.base}/gateway/v1", "checked": request.query_params.get("checked"), "msg": (request.query_params.get("msg") or "")[:300]})
+        "hours": gateway.health_hours(store, scope.project_id), "api_base": f"{scope.base}/gateway/v1", "checked": request.query_params.get("checked"), "msg": (request.query_params.get("msg") or "")[:300]})
 
 
 @router.post("/gateway/check")
@@ -238,3 +238,23 @@ async def ui_remove_credential(cid: int, request: Request, store: Store = Depend
     if not _gw(gateway_models.remove_credential, store, scope.project_id, cid):
         raise HTTPException(404, "credential not found")
     return _back(scope, "Credential removed.")
+
+
+# -- health interval (admins) ----------------------------------------------------------------------------------
+@router.get("/api/gateway/settings")
+def api_settings(store: Store = Depends(get_store), scope: Scope = Depends(resolve_scope)) -> dict:
+    return {"health_hours": gateway.health_hours(store, scope.project_id)}
+
+
+@router.post("/api/gateway/settings")
+async def api_set_settings(request: Request, store: Store = Depends(get_store), scope: Scope = Depends(writer_scope)) -> dict:
+    need(scope, "admin")
+    return {"health_hours": _gw(gateway.set_health_hours, store, scope.project_id, (await json_body(request)).get("health_hours"))}
+
+
+@router.post("/gateway/settings")
+async def ui_settings(request: Request, store: Store = Depends(get_store), scope: Scope = Depends(ui_scope)):
+    form = await read_form(request)
+    need(scope, "admin")
+    h = _gw(gateway.set_health_hours, store, scope.project_id, form.get("health_hours"))
+    return _back(scope, "Automatic health checks are off." if h == 0 else f"The health check will run every {h:g} hours.")

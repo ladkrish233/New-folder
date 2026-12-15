@@ -197,7 +197,7 @@ def alerts_page(request: Request, theme: str = "", store: Store = Depends(get_st
     secret = request.cookies.get(HOOK_COOKIE, "")
     resp = templates.TemplateResponse(request, "alerts.html", {
         "rules": alerts.list_rules(store, scope.project_id), "hooks": alerts.list_webhooks(store, scope.project_id),
-        "deliveries": alerts.deliveries(store, scope.project_id, 30), "metrics": alerts.METRICS, "secret": secret if _HOOK.fullmatch(secret) else None,
+        "deliveries": alerts.deliveries(store, scope.project_id, 30), "metrics": alerts.METRICS, "kinds": alerts.KINDS, "secret": secret if _HOOK.fullmatch(secret) else None,
         "can_admin": role_at_least(scope.role, "admin"), "theme": _theme(theme)})
     if secret:
         resp.delete_cookie(HOOK_COOKIE, path="/")
@@ -235,9 +235,10 @@ async def delete_rule_form(request: Request, rule_id: int, store: Store = Depend
 async def create_webhook_form(request: Request, store: Store = Depends(get_store), scope: Scope = Depends(ui_scope)):
     need(scope, "admin")
     d = await read_form(request)
-    h = _try(alerts.create_webhook, store, scope.project_id, d.get("name"), d.get("url"))
+    h = _try(alerts.create_webhook, store, scope.project_id, d.get("name"), d.get("url"), d.get("kind") or "webhook")
     resp = _go(scope, "/alerts")
-    resp.set_cookie(HOOK_COOKIE, h["secret"], max_age=600, httponly=True, samesite="lax", path="/", secure=get_auth(request).config.cookie_secure)
+    if h["secret"]:
+        resp.set_cookie(HOOK_COOKIE, h["secret"], max_age=600, httponly=True, samesite="lax", path="/", secure=get_auth(request).config.cookie_secure)
     return resp
 
 

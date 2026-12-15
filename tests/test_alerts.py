@@ -213,7 +213,7 @@ def test_ui_pages_secret_once_test_button_and_csrf(srv, hook_url):
     r = a.post(base + "/webhooks", data={"csrf": tok, "name": "slack", "url": hook_url})
     assert r.status_code == 303
     page = a.get(base + "/alerts")
-    assert "whsec_" in page.text and "Test webhook" in page.text and hook_url in page.text
+    assert "whsec_" in page.text and "Send test" in page.text and hook_url in page.text
     assert "whsec_" not in a.get(base + "/alerts").text  # shown once
     pid = srv.acc.project(srv.acc.org_by_slug("acme")["id"], "app")["id"]
     hid = alerts.list_webhooks(srv.store, pid)[0]["id"]

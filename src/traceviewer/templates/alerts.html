@@ -17,16 +17,18 @@
 <label>Threshold<input name="threshold" required size="8"></label><label>Window (hours)<input name="window_h" value="1" size="4"></label><label>Cooldown (hours)<input name="cooldown_h" value="1" size="4"></label>
 <button class="primary" type="submit">Create rule</button></form>{% endif %}
 
-<h2>Webhooks</h2>
-<table class="grid"><thead><tr><th>Name</th><th>URL</th><th></th></tr></thead><tbody>
-{% for h in hooks %}<tr><td>{{ h.name }}</td><td class="mono">{{ h.url }}</td><td class="r">{% if can_admin %}
-<form method="post" action="{{ base }}/webhooks/{{ h.id }}/test{{ tq }}" class="inline"><input type="hidden" name="csrf" value="{{ csrf }}"><button type="submit">Test webhook</button></form>
+<h2>Notification channels</h2>
+<table class="grid"><thead><tr><th>Name</th><th>Type</th><th>Target</th><th></th></tr></thead><tbody>
+{% for h in hooks %}<tr><td>{{ h.name }}</td><td>{{ kinds.get(h.kind, h.kind) }}</td><td class="mono">{{ h.url or "all owners and admins" }}</td><td class="r">{% if can_admin %}
+<form method="post" action="{{ base }}/webhooks/{{ h.id }}/test{{ tq }}" class="inline"><input type="hidden" name="csrf" value="{{ csrf }}"><button type="submit">Send test</button></form>
 <form method="post" action="{{ base }}/webhooks/{{ h.id }}/delete{{ tq }}" class="inline" data-confirm="Delete webhook {{ h.name }}?"><input type="hidden" name="csrf" value="{{ csrf }}"><button class="danger" type="submit">Delete</button></form>{% endif %}</td></tr>
-{% else %}<tr><td colspan="3" class="muted">No webhooks. A firing rule with no webhook is only recorded on the rule.</td></tr>{% endfor %}</tbody></table>
+{% else %}<tr><td colspan="4" class="muted">No channels. A firing rule or a failed health check with no channel is only recorded.</td></tr>{% endfor %}</tbody></table>
 {% if can_admin %}<form method="post" action="{{ base }}/webhooks{{ tq }}" class="row-form"><input type="hidden" name="csrf" value="{{ csrf }}">
-<label>Name<input name="name" required maxlength="100" placeholder="slack"></label><label>URL<input name="url" type="url" required size="48" placeholder="https://hooks.slack.com/services/..."></label>
-<button class="primary" type="submit">Add webhook</button></form>
-<p class="muted small">The body is JSON with a top-level <code>text</code>, so a Slack incoming-webhook URL works as is. Targets in link-local / metadata ranges are refused.</p>{% endif %}
+<label>Name<input name="name" required maxlength="100" placeholder="ops-channel"></label>
+<label>Type<select name="kind">{% for k, label in kinds.items() %}<option value="{{ k }}">{{ label }}</option>{% endfor %}</select></label>
+<label>URL or addresses<input name="url" size="44" placeholder="https://hooks.slack.com/services/...  or  ops@example.com, oncall@example.com"></label>
+<button class="primary" type="submit">Add channel</button></form>
+<p class="muted small"><b>Slack</b>: an incoming-webhook URL. <b>Teams</b>: a Workflows (or connector) webhook URL. <b>Email</b>: comma-separated addresses, sent through the server\'s SMTP account (Outlook / Microsoft 365 works), or <b>the organization admins</b> without listing anyone. <b>Webhook</b>: signed JSON. Alerts and the gateway health check use these channels. Targets in link-local / metadata ranges are refused. Email needs <code>OPENLOGFIRE_SMTP_HOST</code> on the server.</p>{% endif %}
 
 <h2>Delivery log</h2>
 <table class="grid"><thead><tr><th>When</th><th>Webhook</th><th>Event</th><th>Status</th><th class="r">Attempts</th><th>Detail</th></tr></thead><tbody>

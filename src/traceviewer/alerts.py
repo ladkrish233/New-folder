@@ -18,7 +18,7 @@ import math
 import secrets
 import time
 
-from . import netguard, rollup
+from . import mailer, netguard, rollup
 from .store import Store
 
 METRICS = {"error_rate": "share of spans that failed (0-1)", "p95_latency_ms": "p95 of root-span latency in ms (histogram bucket edge)",
@@ -29,6 +29,7 @@ MAX_ATTEMPTS = 4
 BACKOFF_S = (30, 120, 480)  # wait before attempt 2, 3, 4
 RETRY_STATUS = (408, 425, 429)
 MAX_WEBHOOKS = 20
+KINDS = {"webhook": "Webhook (signed JSON)", "slack": "Slack", "teams": "Microsoft Teams", "email": "Email (SMTP, e.g. Outlook)", "admins": "Email the organization admins"}
 _OPEN_BUCKET_MS = rollup.LATENCY_EDGES_MS[-1] + 1  # p95 landed in the open last bucket: above every edge
 
 
@@ -43,30 +44,44 @@ def _int(v, lo, hi, what):
 
 
 # -- webhooks ---------------------------------------------------------------------------------------------
-def create_webhook(store: Store, project_id: int, name, url) -> dict:
+def create_webhook(store: Store, project_id: int, name, url, kind: str = "webhook") -> dict:
+    """A notification channel. ``url`` is the URL (webhook, slack, teams), a list of addresses (email) or unused (admins)."""
     if not isinstance(name, str) or not name.strip() or len(name.strip()) > 100:
         raise AlertError("name must be 1-100 characters")
-    if not isinstance(url, str) or len(url) > 2000:
-        raise AlertError("url is required")
-    netguard.check_url(url.strip())
+    if kind not in KINDS:
+        raise AlertError(f"type must be one of: {', '.join(KINDS)}")
+    url = url.strip() if isinstance(url, str) else ""
+    if kind in ("email", "admins") and not mailer.configured():
+        raise AlertError("email is not configured on this server: set OPENLOGFIRE_SMTP_HOST (see docs/alerts.md)")
+    if kind == "email":
+        try:
+            url = ", ".join(mailer.parse_addresses(url))
+        except mailer.MailError as e:
+            raise AlertError(str(e)) from None
+    elif kind == "admins":
+        url = ""
+    else:
+        if not url or len(url) > 2000:
+            raise AlertError("url is required")
+        netguard.check_url(url)
     secret = "whsec_" + secrets.token_urlsafe(24)
     with store.catalog() as c:
         if c.execute("SELECT COUNT(*) FROM webhooks WHERE project_id = ?", (project_id,)).fetchone()[0] >= MAX_WEBHOOKS:
-            raise AlertError(f"at most {MAX_WEBHOOKS} webhooks per project")
-        hid = c.execute("INSERT INTO webhooks (project_id, name, url, secret, created_at) VALUES (?, ?, ?, ?, ?)",
-                        (project_id, name.strip(), url.strip(), secret, int(time.time()))).lastrowid
-    return {**_hook(store, project_id, hid), "secret": secret}
+            raise AlertError(f"at most {MAX_WEBHOOKS} notification channels per project")
+        hid = c.execute("INSERT INTO webhooks (project_id, name, url, secret, kind, created_at) VALUES (?, ?, ?, ?, ?, ?)",
+                        (project_id, name.strip(), url, secret, kind, int(time.time()))).lastrowid
+    return {**_hook(store, project_id, hid), "secret": secret if kind == "webhook" else None}
 
 
 def _hook(store: Store, project_id: int, hook_id: int) -> dict | None:
     with store.catalog() as c:
-        r = c.execute("SELECT id, name, url, enabled, created_at FROM webhooks WHERE id = ? AND project_id = ?", (hook_id, project_id)).fetchone()
+        r = c.execute("SELECT id, name, url, kind, enabled, created_at FROM webhooks WHERE id = ? AND project_id = ?", (hook_id, project_id)).fetchone()
     return dict(r) if r else None
 
 
 def list_webhooks(store: Store, project_id: int) -> list[dict]:
     with store.catalog() as c:
-        return [dict(r) for r in c.execute("SELECT id, name, url, enabled, created_at FROM webhooks WHERE project_id = ? ORDER BY id", (project_id,))]
+        return [dict(r) for r in c.execute("SELECT id, name, url, kind, enabled, created_at FROM webhooks WHERE project_id = ? ORDER BY id", (project_id,))]
 
 
 def delete_webhook(store: Store, project_id: int, hook_id: int) -> bool:
@@ -174,25 +189,65 @@ def sign(secret: str, ts: str, body: bytes) -> str:
     return "sha256=" + hmac.new(secret.encode(), ts.encode() + b"." + body, hashlib.sha256).hexdigest()
 
 
-def _attempt(store: Store, d: dict, now: int, single: bool = False) -> None:
-    """One HTTP attempt for delivery row ``d``; records the outcome (and the retry time) on the row."""
+def admin_emails(store: Store, project_id: int) -> list[str]:
+    """Active owners and admins of the project's organization."""
     with store.catalog() as c:
-        h = c.execute("SELECT url, secret FROM webhooks WHERE id = ?", (d["webhook_id"],)).fetchone()
+        return [r[0] for r in c.execute(
+            "SELECT u.email FROM memberships m JOIN users u ON u.id = m.user_id JOIN projects p ON p.org_id = m.org_id "
+            "WHERE p.id = ? AND m.role IN ('owner', 'admin') AND u.is_active = 1 ORDER BY u.email", (project_id,))]
+
+
+def _email_body(p: dict) -> str:
+    lines = [p.get("text", "")]
+    for r in p.get("results") or []:
+        lines.append(f"- {r.get('target')}: {'ok' if r.get('ok') else 'FAILED'}" + (f" ({r.get('error')})" if r.get("error") else ""))
+    lines.append("\n-- openlogfire")
+    return "\n".join(lines)
+
+
+def _deliver(store: Store, d: dict, h, now: int) -> tuple[int | None, str | None, bool]:
+    """One attempt by channel kind: (http status, error, retry?)."""
+    p = json.loads(d["payload"])
+    text = str(p.get("text", ""))
+    kind = h["kind"]
+    try:
+        if kind in ("email", "admins"):
+            to = mailer.parse_addresses(h["url"]) if kind == "email" else admin_emails(store, d["project_id"])
+            if not to:
+                return None, "the organization has no active admin with an email address", False
+            mailer.send(to, text.split("\n")[0][:120] or "openlogfire notification", _email_body(p))
+            return None, None, False
+        body, ts = d["payload"].encode(), str(now)
+        headers = {"Content-Type": "application/json", "User-Agent": "openlogfire-webhook", "X-OpenLogfire-Event": d["event"], "X-OpenLogfire-Delivery": str(d["id"])}
+        if kind == "slack":
+            body = json.dumps({"text": text}).encode()
+        elif kind == "teams":  # an Adaptive Card message, the format Teams Workflows webhooks take; "text" serves older connectors
+            card = {"type": "AdaptiveCard", "$schema": "http://adaptivecards.io/schemas/adaptive-card.json", "version": "1.4",
+                    "body": [{"type": "TextBlock", "text": text, "wrap": True}]}
+            body = json.dumps({"type": "message", "text": text, "attachments": [{"contentType": "application/vnd.microsoft.card.adaptive", "content": card}]}).encode()
+        else:
+            headers.update({"X-OpenLogfire-Timestamp": ts, "X-OpenLogfire-Signature": sign(h["secret"], ts, body)})
+        status, _ = netguard.request(h["url"], body, headers, timeout=10)
+        if not 200 <= status < 300:
+            return status, f"HTTP {status}", status >= 500 or status in RETRY_STATUS
+        return status, None, False
+    except mailer.MailError as e:
+        return None, str(e), "not configured" not in str(e) and "must be" not in str(e)
+    except netguard.Blocked as e:
+        return None, str(e), False
+    except OSError as e:
+        return None, f"network error: {str(e)[:200]}", True
+
+
+def _attempt(store: Store, d: dict, now: int, single: bool = False) -> None:
+    """One attempt for delivery row ``d``; records the outcome (and the retry time) on the row."""
+    with store.catalog() as c:
+        h = c.execute("SELECT url, secret, kind FROM webhooks WHERE id = ?", (d["webhook_id"],)).fetchone()
     status, err, retry = None, None, False
     if h is None:
-        err = "webhook was deleted"
+        err = "channel was deleted"
     else:
-        body, ts = d["payload"].encode(), str(now)
-        headers = {"Content-Type": "application/json", "User-Agent": "openlogfire-webhook", "X-OpenLogfire-Event": d["event"],
-                   "X-OpenLogfire-Delivery": str(d["id"]), "X-OpenLogfire-Timestamp": ts, "X-OpenLogfire-Signature": sign(h["secret"], ts, body)}
-        try:
-            status, _ = netguard.request(h["url"], body, headers, timeout=10)
-            if not 200 <= status < 300:
-                err, retry = f"HTTP {status}", status >= 500 or status in RETRY_STATUS
-        except netguard.Blocked as e:
-            err = str(e)
-        except OSError as e:
-            err, retry = f"network error: {str(e)[:200]}", True
+        status, err, retry = _deliver(store, d, h, now)
     attempts = d["attempts"] + 1
     ok = err is None
     state = "ok" if ok else "pending" if retry and not single and attempts < MAX_ATTEMPTS else "failed"

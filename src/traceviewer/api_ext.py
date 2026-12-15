@@ -136,7 +136,7 @@ def list_webhooks(store: Store = Depends(get_store), scope: Scope = Depends(reso
 async def create_webhook(request: Request, store: Store = Depends(get_store), scope: Scope = Depends(writer_scope)) -> dict:
     need(scope, "admin")
     b = await json_body(request)
-    return _call(alerts.create_webhook, store, scope.project_id, b.get("name"), b.get("url"))
+    return _call(alerts.create_webhook, store, scope.project_id, b.get("name"), b.get("url"), b.get("kind", "webhook"))
 
 
 @router.delete("/webhooks/{hook_id}", status_code=204)
