@@ -32,6 +32,7 @@ def world(tmp_path):
         s.store.upsert_spans(pid, spans)
     s.ra = s.acc.create_token(s.pa, "read")[1]
     s.rb = s.acc.create_token(s.pb, "read")[1]
+    s.wa = s.acc.create_token(s.pa, "write")[1]
     yield s
     s.app.state.ingest.stop()
 
@@ -89,7 +90,9 @@ def test_cursor_pagination_over_http(world):
 def test_job_lifecycle_download_and_isolation(world):
     c = world.client()
     h = {"content-type": "application/json"}
-    r = c.post("/api/jobs", params={"token": world.ra}, json={"kind": "export_traces", "params": {"format": "csv"}})
+    job = {"kind": "export_traces", "params": {"format": "csv"}}
+    assert c.post("/api/jobs", params={"token": world.ra}, json=job).status_code == 403  # a read token may not start jobs
+    r = c.post("/api/jobs", headers={"Authorization": f"Bearer {world.wa}"}, json=job)
     assert r.status_code == 202, r.text
     jid = r.json()["id"]
     done = wait(c, f"/api/jobs/{jid}?token={world.ra}")
@@ -113,9 +116,9 @@ def test_job_lifecycle_download_and_isolation(world):
 
 def test_job_request_validation(world):
     c = world.client()
-    t = {"token": world.ra}
-    assert c.post("/api/jobs", params=t, json={"kind": "nope"}).status_code == 422
-    assert c.post("/api/jobs", params=t, json={"kind": "export_traces", "params": {"format": "xml"}}).status_code == 422
-    assert c.post("/api/jobs", params=t, content=b"kind=export_traces", headers={"content-type": "application/x-www-form-urlencoded"}).status_code == 415
-    assert c.post("/api/jobs", params=t, content=b"{", headers={"content-type": "application/json"}).status_code == 400
-    assert c.get("/api/jobs/not-a-job/result", params=t).status_code == 404
+    t = {"headers": {"Authorization": f"Bearer {world.wa}"}}
+    assert c.post("/api/jobs", **t, json={"kind": "nope"}).status_code == 422
+    assert c.post("/api/jobs", **t, json={"kind": "export_traces", "params": {"format": "xml"}}).status_code == 422
+    assert c.post("/api/jobs", content=b"kind=export_traces", headers={**t["headers"], "content-type": "application/x-www-form-urlencoded"}).status_code == 415
+    assert c.post("/api/jobs", content=b"{", headers={**t["headers"], "content-type": "application/json"}).status_code == 400
+    assert c.get("/api/jobs/not-a-job/result", params={"token": world.ra}).status_code == 404

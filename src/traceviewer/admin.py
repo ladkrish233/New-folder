@@ -16,11 +16,12 @@ from fastapi.responses import HTMLResponse, RedirectResponse
 
 from .auth import (NONCE_COOKIE, SESSION_COOKIE, Auth, AuthRequired, OrgCtx, current_user, get_auth, home_url, need,
                    read_form, resolve_org)
-from .tenancy import ROLES, SESSION_TTL_S, Conflict, role_at_least
+from .tenancy import MIN_PASSWORD, ROLES, SESSION_TTL_S, Conflict, role_at_least
 from .ui import templates
 
 router = APIRouter()
 FLASH_COOKIE = "olf_flash"
+CHANGE_URL = "/account?change=1"
 _FLASH = re.compile(r"(token|invite)~([A-Za-z0-9_\-]{10,120})")
 
 
@@ -91,7 +92,7 @@ async def login(request: Request):
     if a.accounts.password_login_blocked(user["id"]):
         return _page(request, "login.html", {**generic, "error": "Your organization requires single sign-on. Use the SSO button."}, 403)
     a.limiter.ok(key)
-    resp = _go(request, nxt or home_url(a, user))
+    resp = _go(request, CHANGE_URL if user["must_change_password"] else nxt or home_url(a, user))
     _set_session(request, resp, a, user["id"])  # fresh session id on every login (no fixation)
     return resp
 
@@ -294,13 +295,17 @@ async def member_add(request: Request, org: OrgCtx = Depends(resolve_org)):
     try:
         if role not in ROLES or not _may_set(org.role, None, role):
             raise Conflict("you cannot assign that role")
+        if temp and len(temp) < MIN_PASSWORD:
+            raise Conflict(f"password must be at least {MIN_PASSWORD} characters")
         user = a.accounts.user_by_email(email)
-        if user is not None:  # existing account: grant access; never touch its password
+        # Same response whether or not the email has an account (no account enumeration): an existing user is
+        # added directly and its password never touched; the invite link shown in that case is simply unused.
+        if user is not None:
             a.accounts.add_member(org.org_id, user["id"], role)
-            return _go(request, f"/o/{org.org_slug}/settings/members")
-        if temp:
-            uid = await run_in_threadpool(a.accounts.create_user, email, temp)
+        elif temp:
+            uid = await run_in_threadpool(a.accounts.create_user, email, temp, True)
             a.accounts.add_member(org.org_id, uid, role)
+        if temp:
             return _go(request, f"/o/{org.org_slug}/settings/members")
         token = a.accounts.create_invite(org.org_id, email, role)
     except Conflict as e:

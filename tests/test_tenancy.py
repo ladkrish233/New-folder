@@ -257,7 +257,7 @@ def test_embed_origins_csp_is_kept(tmp_path):
     s.store.upsert_spans(p, [span(1, session="S")])
     _, r = s.acc.create_token(p, "read", "r")
     resp = s.client().get(f"/sessions/S/embed?token={r}")
-    assert resp.headers["content-security-policy"] == "frame-ancestors https://app.example"
+    assert resp.headers["content-security-policy"] .startswith("frame-ancestors https://app.example;")
 
 
 def test_anonymous_gets_login_redirect_for_pages_and_401_for_api(world):
@@ -499,10 +499,11 @@ def test_temp_password_member_can_log_in_and_change_password(srv):
     c = srv.login("owner@a.test")
     srv.post(c, "/o/acme/settings/members", "/account", email="tmp@x.test", role="viewer", password="temporary-pass-1")
     u = srv.login("tmp@x.test", "temporary-pass-1")
-    assert u.get("/o/acme/p/alpha/api/traces").status_code == 200
+    assert u.get("/o/acme/p/alpha/api/traces").status_code == 403  # a temporary password only opens the account page
     r = srv.post(u, "/account/password", "/account", current="temporary-pass-1", password="brand-new-pass-9", password2="brand-new-pass-9")
     assert r.status_code == 303
     assert srv.acc.authenticate("tmp@x.test", "brand-new-pass-9") and not srv.acc.authenticate("tmp@x.test", "temporary-pass-1")
+    assert srv.login("tmp@x.test", "brand-new-pass-9").get("/o/acme/p/alpha/api/traces").status_code == 200
 
 
 def test_deactivated_user_cannot_use_existing_session(world):

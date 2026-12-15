@@ -3,9 +3,10 @@
 Always blocked: non-http(s) schemes, URLs with credentials, and link-local / cloud-metadata / unspecified /
 multicast addresses (checked on every address the host resolves to, at connect time, so DNS rebinding cannot swap
 one in). Redirects are never followed. Policy from the environment, read per call:
-  OPENLOGFIRE_OUTBOUND_ALLOW         comma list of hosts (``*.example.org`` allowed): only these may be called
-  OPENLOGFIRE_OUTBOUND_BLOCK_PRIVATE 1 = also block loopback and private ranges
-Loopback/private stay allowed by default so a self-hosted model server works.
+  OPENLOGFIRE_OUTBOUND_ALLOW         comma list of hosts (``*.example.org`` allowed): only these may be called, and they may
+                                     resolve to private ranges (never to link-local/metadata)
+  OPENLOGFIRE_OUTBOUND_BLOCK_PRIVATE 1/0 = block/allow loopback, private, CGNAT, NAT64 and 6to4 ranges. Default: on in
+                                     server mode (OPENLOGFIRE_AUTH=1), off in local mode so a local model server works.
 """
 
 from __future__ import annotations
@@ -19,7 +20,10 @@ import urllib.error
 import urllib.request
 from urllib.parse import urlsplit
 
-_METADATA = [ipaddress.ip_address(a) for a in ("100.100.100.200", "fd00:ec2::254")]  # alibaba, aws ipv6
+_METADATA = [ipaddress.ip_address(a) for a in ("100.100.100.200", "fd00:ec2::254", "168.63.129.16")]  # alibaba, aws ipv6, azure wireserver
+# translation prefixes can smuggle an internal IPv4 past the checks; CGNAT is internal address space (allow-list it if needed)
+_TRANSLATION = [ipaddress.ip_network(n) for n in ("64:ff9b::/96", "2002::/16")]
+_CGNAT = ipaddress.ip_network("100.64.0.0/10")
 
 
 class Blocked(ValueError):
@@ -30,13 +34,26 @@ def _allow() -> list[str]:
     return [h.strip().lower() for h in os.environ.get("OPENLOGFIRE_OUTBOUND_ALLOW", "").split(",") if h.strip()]
 
 
-def _bad_ip(ip) -> str | None:
+def _block_private() -> bool:
+    """Explicit OPENLOGFIRE_OUTBOUND_BLOCK_PRIVATE wins; otherwise on in server mode (OPENLOGFIRE_AUTH=1), off locally."""
+    v = os.environ.get("OPENLOGFIRE_OUTBOUND_BLOCK_PRIVATE")
+    if v is None or not v.strip():
+        v = os.environ.get("OPENLOGFIRE_AUTH", "")
+    return v.strip().lower() in ("1", "true", "yes", "on")
+
+
+def _bad_ip(ip, allowed: bool = False) -> str | None:
+    """``allowed``: the host is on OPENLOGFIRE_OUTBOUND_ALLOW, so private ranges are the admin's explicit choice."""
     if isinstance(ip, ipaddress.IPv6Address) and ip.ipv4_mapped:
         ip = ip.ipv4_mapped
     if ip.is_link_local or ip.is_unspecified or ip.is_multicast or ip in _METADATA:
         return "link-local, metadata, unspecified and multicast addresses are blocked"
-    if os.environ.get("OPENLOGFIRE_OUTBOUND_BLOCK_PRIVATE", "").lower() in ("1", "true", "yes", "on") and (ip.is_private or ip.is_loopback):
-        return "private and loopback addresses are blocked (OPENLOGFIRE_OUTBOUND_BLOCK_PRIVATE)"
+    if allowed:
+        return None
+    if any(ip in n for n in _TRANSLATION) or ip in _CGNAT:
+        return "NAT64, 6to4 and carrier-grade NAT addresses are blocked (list the host in OPENLOGFIRE_OUTBOUND_ALLOW to permit it)"
+    if _block_private() and (ip.is_private or ip.is_loopback):
+        return "private and loopback addresses are blocked (list the host in OPENLOGFIRE_OUTBOUND_ALLOW to permit it)"
     return None
 
 
@@ -53,7 +70,7 @@ def check_host(host: str, port: int) -> list[str]:
         raise Blocked(f"host {host!r} is not in OPENLOGFIRE_OUTBOUND_ALLOW")
     ips = _resolve(host, port)
     for a in ips:
-        why = _bad_ip(ipaddress.ip_address(a.split("%")[0]))
+        why = _bad_ip(ipaddress.ip_address(a.split("%")[0]), bool(allow))
         if why:
             raise Blocked(f"{host}: {why}")
     return ips

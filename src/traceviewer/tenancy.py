@@ -10,6 +10,7 @@ only as SHA-256 of the full secret (they are 256-bit random values, so a fast ha
 from __future__ import annotations
 
 import base64
+import contextlib
 import hashlib
 import hmac
 import re
@@ -93,6 +94,9 @@ class Accounts:
         self._store = Store(db_path)  # runs migrations
         self._c = self._store.conn
         self._lock = threading.RLock()
+        if not any(r[1] == "must_change_password" for r in self._c.execute("PRAGMA table_info(users)")):
+            with contextlib.suppress(sqlite3.OperationalError):  # a concurrent opener added it first
+                self._c.execute("ALTER TABLE users ADD COLUMN must_change_password INTEGER NOT NULL DEFAULT 0")
         self._touched: dict[int, float] = {}
         self._local_ids: dict[str, int] = {}
 
@@ -125,7 +129,8 @@ class Accounts:
             return out
 
     # -- users --------------------------------------------------------------------------------
-    def create_user(self, email: str, password: str) -> int:
+    def create_user(self, email: str, password: str, must_change: bool = False) -> int:
+        """``must_change``: the password is a temporary one an admin chose; the user must replace it at first sign-in."""
         email = email.strip().lower()
         if not valid_email(email):
             raise Conflict("enter a valid email address")
@@ -133,8 +138,8 @@ class Accounts:
             raise Conflict(f"password must be at least {MIN_PASSWORD} characters")
         h = hash_password(password)
         try:
-            return self._exec("INSERT INTO users (email, password_hash, created_at) VALUES (?, ?, ?)",
-                              (email, h, int(time.time()))).lastrowid
+            return self._exec("INSERT INTO users (email, password_hash, created_at, must_change_password) VALUES (?, ?, ?, ?)",
+                              (email, h, int(time.time()), int(must_change))).lastrowid
         except sqlite3.IntegrityError:
             raise Conflict("a user with that email already exists") from None
 
@@ -155,7 +160,7 @@ class Accounts:
     def set_password(self, user_id: int, password: str) -> None:
         if len(password) < MIN_PASSWORD:
             raise Conflict(f"password must be at least {MIN_PASSWORD} characters")
-        self._exec("UPDATE users SET password_hash = ? WHERE id = ?", (hash_password(password), user_id))
+        self._exec("UPDATE users SET password_hash = ?, must_change_password = 0 WHERE id = ?", (hash_password(password), user_id))
         self._exec("DELETE FROM sessions WHERE user_id = ?", (user_id,))  # sign out everywhere
 
     # -- single sign-on -------------------------------------------------------------------------

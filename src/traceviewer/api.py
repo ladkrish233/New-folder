@@ -420,12 +420,14 @@ def get_jobs(request: Request, store: Store = Depends(get_store)):
 
 
 @router.post("/jobs", status_code=202)
-async def create_job(request: Request, scope: Scope = Depends(resolve_scope), jobs=Depends(get_jobs)) -> dict:
+async def create_job(request: Request, scope: Scope = Depends(writer_scope), jobs=Depends(get_jobs)) -> dict:
     from .jobs import BadJob
 
     body = await json_body(request)
     if not isinstance(body.get("kind"), str) or not isinstance(body.get("params", {}), dict):
         raise HTTPException(422, 'body must be {"kind": "export_traces", "params": {...}}')
+    if body["kind"] == "run_eval":  # same bar as the eval routes
+        need(scope, "admin")
     try:
         return jobs.submit(body["kind"], scope.project_id, body.get("params", {}))
     except BadJob as e:

@@ -60,35 +60,48 @@ def resolve_secret(config: Config) -> bytes:
 
 
 class LoginLimiter:
-    """In-memory failed-login counter per (email, ip): 5 failures / 15 min block further tries.
+    """In-memory failed-login counters: per (email, ip) 5 failures / 15 min, per ip ``ip_max``, and ``global_max``
+    overall, so spraying many emails from one address (or many addresses) is slowed too. Memory is bounded.
 
     shortcut: per process and lost on restart; behind a reverse proxy every client shares the proxy
     ip unless the proxy is trusted for X-Forwarded-For (not done). Move to the database to harden.
     """
 
-    def __init__(self, max_fail: int = 5, window_s: float = 900.0):
-        self.max_fail, self.window = max_fail, window_s
+    CAP = 10_000
+
+    def __init__(self, max_fail: int = 5, window_s: float = 900.0, ip_max: int = 20, global_max: int = 200):
+        self.max_fail, self.window, self.ip_max, self.global_max = max_fail, window_s, ip_max, global_max
         self._f: dict[tuple[str, str], list[float]] = {}
+        self._ip: dict[str, list[float]] = {}
+        self._g: list[float] = []
         self._lock = threading.Lock()
 
-    def _recent(self, key) -> list[float]:
+    def _recent(self, d: dict, key) -> list[float]:
         cut = time.monotonic() - self.window
-        v = [t for t in self._f.get(key, []) if t > cut]
+        v = [t for t in d.get(key, []) if t > cut]
         if v:
-            self._f[key] = v
+            d[key] = v
         else:
-            self._f.pop(key, None)
+            d.pop(key, None)
         return v
 
     def blocked(self, key) -> bool:
         with self._lock:
-            return len(self._recent(key)) >= self.max_fail
+            cut = time.monotonic() - self.window
+            self._g = [t for t in self._g if t > cut]
+            return (len(self._recent(self._f, key)) >= self.max_fail or len(self._recent(self._ip, key[1])) >= self.ip_max
+                    or len(self._g) >= self.global_max)
 
     def fail(self, key) -> None:
         with self._lock:
-            if len(self._f) > 10_000:  # bound memory under a spray of distinct emails
-                self._f.clear()
-            self._f.setdefault(key, []).append(time.monotonic())
+            now = time.monotonic()
+            for d in (self._f, self._ip):
+                if len(d) > self.CAP:  # bound memory under a spray of distinct emails / addresses
+                    d.clear()
+            self._f.setdefault(key, []).append(now)
+            self._ip.setdefault(key[1], []).append(now)
+            self._g.append(now)
+            del self._g[:-self.global_max - 1]
 
     def ok(self, key) -> None:
         with self._lock:
@@ -140,6 +153,11 @@ class Auth:
 
     def check_csrf(self, request: Request, supplied: str) -> bool:
         return bool(supplied) and hmac.compare_digest(self.csrf_token(request), supplied)
+
+    def require_api_csrf(self, request: Request) -> None:
+        """JSON writes authenticated by the session cookie must carry X-CSRF-Token (token-authenticated calls need none)."""
+        if not self.check_csrf(request, request.headers.get("x-csrf-token", "")):
+            raise HTTPException(403, "invalid or missing CSRF token: send the X-CSRF-Token header")
 
 
 def bearer(headers) -> str | None:
@@ -194,6 +212,14 @@ def current_user(request: Request):
     return st.user
 
 
+def _gate(request: Request, user) -> None:
+    """A user on a temporary password sees only the account page until they change it."""
+    if user["must_change_password"]:
+        if "/api" in request.url.path or request.method != "GET":
+            raise HTTPException(403, "password change required: sign in and set a new password")
+        raise Redirect("/account?change=1")
+
+
 def request_token(request: Request) -> str | None:
     return request.query_params.get("token") or bearer(request.headers)
 
@@ -240,6 +266,7 @@ def _resolve_scope(request: Request) -> Scope:
     user = current_user(request)
     if user is None:
         raise AuthRequired
+    _gate(request, user)
     if not org_slug or not proj:
         raise HTTPException(404, "project required: pass org and project")
     org = a.accounts.org_by_slug(org_slug)
@@ -270,6 +297,8 @@ def writer_scope(request: Request) -> Scope:
             raise HTTPException(404, "not found")
         request.state.scope = scope = Scope(p["id"], p["slug"], p["name"], org["id"], org["slug"], org["name"], "member", None, None)
     need(scope, "member")
+    if scope.user is not None:  # session cookie: a browser sends it on cross-site requests, a token it does not
+        a.require_api_csrf(request)
     return scope
 
 
@@ -301,6 +330,7 @@ def _resolve_org(request: Request) -> OrgCtx:
     user = current_user(request)
     if user is None:
         raise AuthRequired
+    _gate(request, user)
     o = a.accounts.org_by_slug(slug)
     role = a.accounts.role_of(user["id"], o["id"]) if o else None
     if role is None:

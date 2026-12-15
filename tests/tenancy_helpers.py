@@ -60,11 +60,20 @@ class Server:
             self.acc.add_member(self.acc.org_by_slug(org)["id"], uid, role)
         return uid
 
-    def login(self, email: str, password: str = "correct horse battery") -> TestClient:
+    def login(self, email: str, password: str = "correct horse battery", api_csrf: bool = True) -> TestClient:
+        """Sign in. With ``api_csrf`` the client sends X-CSRF-Token on JSON writes, as the page's JS does."""
         c = self.client()
         page = c.get("/login")
         r = c.post("/login", data={"email": email, "password": password, "csrf": csrf_of(page.text)})
         assert r.status_code == 303, r.text
+        if api_csrf:
+            tok = csrf_of(c.get("/account").text)
+
+            def add(req):
+                if req.method not in ("GET", "HEAD") and "/api" in req.url.path and "x-csrf-token" not in req.headers:
+                    req.headers["X-CSRF-Token"] = tok
+
+            c.event_hooks["request"].append(add)
         return c
 
     def project(self, org_slug: str, name: str) -> int:

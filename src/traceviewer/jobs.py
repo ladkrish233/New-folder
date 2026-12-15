@@ -15,6 +15,7 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from typing import Callable
 
+from . import datasets
 from .models import TraceFilter
 
 logger = logging.getLogger(__name__)
@@ -75,7 +76,7 @@ def export_traces(store, project_id: int, params: dict, out_path: str, progress:
             for t in page:
                 row = _summary(t)
                 if w:
-                    w.writerow(row)
+                    w.writerow({k: datasets._cell(v) if isinstance(v, str) else v for k, v in row.items()})
                 else:
                     if params["include_spans"]:
                         row["spans"] = [_span(s) for s in store.get_trace(project_id, t.trace_id)]

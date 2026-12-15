@@ -257,8 +257,15 @@ def _unseal(a: Auth, value: str) -> dict | None:
     return d if isinstance(d, dict) and d.get("exp", 0) > time.time() else None
 
 
+class NoPublicUrl(SSOError):
+    pass
+
+
 def _redirect_uri(request: Request, a: Auth) -> str:
-    return (a.config.public_url or str(request.base_url).rstrip("/")) + "/auth/oidc/callback"
+    """Built from OPENLOGFIRE_PUBLIC_URL: the Host header is attacker-influenced, so it never makes the redirect URI."""
+    if not a.config.public_url:
+        raise NoPublicUrl("SSO needs OPENLOGFIRE_PUBLIC_URL (the external base URL of this viewer, e.g. https://logs.example.com)")
+    return a.config.public_url + "/auth/oidc/callback"
 
 
 def _sso_or_404(request: Request) -> Auth:

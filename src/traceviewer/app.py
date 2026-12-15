@@ -25,6 +25,7 @@ from .config import Config, load_config
 from .ingest import DecodeError, Ingestor, TooLarge, decode_request, inflate
 from .store import Store
 from .tenancy import Conflict
+from . import security
 from .scheduler import Scheduler
 from .sso import router as sso_router
 from .ui import router as ui_router, static as ui_static
@@ -91,6 +92,7 @@ def create_otlp_app(config: Config, ingest: Ingestor, auth: Auth | None = None) 
     """Ingest-only app for the OTLP port; shares the UI app's Ingestor."""
     app = FastAPI(title="traceviewer-otlp")
     app.include_router(_ingest_router(config, ingest, auth or Auth(config, ingest.db_path)))
+    security.install(app, config, browser=False)
 
     @app.get("/healthz")
     def healthz() -> dict[str, str]:
@@ -122,6 +124,8 @@ def create_app(config: Config | None = None, store: Store | None = None,
         auth.close()
 
     app = FastAPI(title="traceviewer", lifespan=lifespan)
+    security.warn_insecure(config)
+    security.install(app, config)
     app.state.ingest = ingest
     app.state.config, app.state.store, app.state.auth = config, store, auth
     app.include_router(_ingest_router(config, ingest, auth))  # kept on the UI port for compatibility

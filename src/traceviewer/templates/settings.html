@@ -25,7 +25,7 @@
 {% elif section == 'tokens' %}
 <h1>Tokens</h1>
 {% if not project %}<p class="muted">Create a project first.</p>{% else %}
-<form method="get" class="row-form"><label>Project<select name="project" onchange="this.form.submit()">{% for p in projects %}<option value="{{ p.slug }}"{% if p.slug == project.slug %} selected{% endif %}>{{ p.name }}</option>{% endfor %}</select></label><noscript><button>Go</button></noscript></form>
+<form method="get" class="row-form"><label>Project<select name="project" data-autosubmit>{% for p in projects %}<option value="{{ p.slug }}"{% if p.slug == project.slug %} selected{% endif %}>{{ p.name }}</option>{% endfor %}</select></label><noscript><button>Go</button></noscript></form>
 {% if flash and flash[0] == 'token' %}<div class="reveal" role="status"><b>Copy this token now. It is shown once and cannot be recovered.</b>
 <div class="code"><pre id="code-token">{{ flash[1] }}</pre><button type="button" class="copy" data-copy-target="code-token">Copy</button></div>
 {% with token=flash[1], project_slug=project.slug %}{% include "_snippet.html" %}{% endwith %}</div>{% endif %}
@@ -48,7 +48,7 @@
 <table class="grid"><thead><tr><th>Email</th><th>Role</th><th></th></tr></thead><tbody>
 {% for m in members %}<tr><td>{{ m.email }}</td><td>
 <form method="post" action="{{ b }}members/{{ m.id }}/role" class="inline"><input type="hidden" name="csrf" value="{{ csrf }}">
-<select name="role" onchange="this.form.submit()" aria-label="Role of {{ m.email }}">{% for r in roles %}<option{% if r == m.role %} selected{% endif %}>{{ r }}</option>{% endfor %}</select><noscript><button>Save</button></noscript></form></td>
+<select name="role" data-autosubmit aria-label="Role of {{ m.email }}">{% for r in roles %}<option{% if r == m.role %} selected{% endif %}>{{ r }}</option>{% endfor %}</select><noscript><button>Save</button></noscript></form></td>
 <td class="r"><form method="post" action="{{ b }}members/{{ m.id }}/remove" class="inline" data-confirm="Remove {{ m.email }} from this organization?">
 <input type="hidden" name="csrf" value="{{ csrf }}"><button class="danger" type="submit">Remove</button></form></td></tr>{% endfor %}</tbody></table>
 <h2>Add member</h2>

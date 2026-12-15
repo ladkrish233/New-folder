@@ -170,7 +170,7 @@ def test_session_embed_shows_every_turn_of_the_conversation_without_a_top_bar(se
 
 def test_session_embed_may_be_framed_only_by_the_configured_origins(session_client):
     r = session_client.get("/sessions/conv-1/embed")
-    assert r.headers["content-security-policy"] == "frame-ancestors http://app.dev.localhost"
+    assert r.headers["content-security-policy"] .startswith("frame-ancestors http://app.dev.localhost;")
     assert "x-frame-options" not in r.headers
 
 
