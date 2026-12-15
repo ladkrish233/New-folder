@@ -1,0 +1,11 @@
+{% extends "base.html" %}{% block title %}Roles - {{ org.org_name }}{% endblock %}
+{% block body %}<section class="pane">
+<div class="phead"><div><h1>Roles</h1><p class="sub">What each role can do in {{ org.org_name }}. Roles are assigned on the <a href="/o/{{ org.org_slug }}/settings/members">Members</a> page.</p></div></div>
+<div class="card tbl"><table class="grid roles"><thead><tr><th>Capability</th><th>Viewer</th><th>Member</th><th>Admin</th><th>Owner</th></tr></thead><tbody>
+{% for label, level in (('See traces, dashboards, users, datasets, prompts, experiments', 0), ('Send data with a write token; read through the API with a read token', 0),
+  ('Use the Playground and the gateway endpoint', 1), ('Create prompts, datasets and experiments; score traces; import data', 1),
+  ('Manage gateway providers, models and limits; alerts and notification channels; evals', 2), ('Create projects and API keys; invite, change and remove members (never an owner)', 2),
+  ('Read the audit log', 2), ('Rename or delete the organization; require single sign-on; manage owners', 3)) %}
+<tr><td>{{ label }}</td>{% for i in range(4) %}<td class="c">{% if i >= level %}<span class="pill llm"><i></i></span>{% else %}<span class="muted">-</span>{% endif %}</td>{% endfor %}</tr>{% endfor %}</tbody></table></div>
+<p class="muted small">Your role in this organization: <b>{{ org.role }}</b>. Roles are fixed, ordered levels (viewer &lt; member &lt; admin &lt; owner); custom roles are not supported. Read tokens grant read-only access to one project and write tokens ingest into one project; neither is a member role.</p>
+</section>{% endblock %}

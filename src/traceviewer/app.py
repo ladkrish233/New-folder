@@ -27,7 +27,7 @@ from .store import Store
 from .tenancy import Conflict
 from . import security
 from .scheduler import Scheduler
-from . import crypto, gateway_models
+from . import audit, crypto, gateway_models
 from .experiment_routes import router as experiment_router
 from .explore_routes import router as explore_router
 from .gateway_routes import router as gateway_router
@@ -131,6 +131,7 @@ def create_app(config: Config | None = None, store: Store | None = None,
     security.warn_insecure(config)
     gateway_models.configure_secret(lambda: crypto.master_key(config.db_path, config.secret_key))
     security.install(app, config)
+    audit.install(app)
     app.state.ingest = ingest
     app.state.config, app.state.store, app.state.auth = config, store, auth
     app.include_router(_ingest_router(config, ingest, auth))  # kept on the UI port for compatibility

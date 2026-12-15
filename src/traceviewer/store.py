@@ -181,6 +181,17 @@ CREATE TABLE IF NOT EXISTS webhooks (
     enabled INTEGER NOT NULL DEFAULT 1,
     created_at INTEGER NOT NULL
 );
+CREATE TABLE IF NOT EXISTS audit_log (
+    id INTEGER PRIMARY KEY,
+    org_id INTEGER NOT NULL,
+    project_id INTEGER,
+    actor TEXT,
+    action TEXT NOT NULL,
+    target TEXT,
+    ip TEXT,
+    ts INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_audit ON audit_log (org_id, id);
 CREATE TABLE IF NOT EXISTS experiments (
     id INTEGER PRIMARY KEY,
     project_id INTEGER NOT NULL,

@@ -388,3 +388,23 @@ async def organization_delete(request: Request, org: OrgCtx = Depends(resolve_or
         return _settings(request, org, "organization", None, "type the organization slug to confirm", 400)
     a.accounts.delete_org(org.org_id)
     return _go(request, "/")
+
+
+# -- audit log and roles reference ---------------------------------------------------------------------------
+@router.get("/o/{org}/settings/audit", response_class=HTMLResponse)
+def audit_page(request: Request, action: str = "", org: OrgCtx = Depends(resolve_org)):
+    need(org, "admin")
+    from . import audit
+    from .api import get_store_for
+
+    a = get_auth(request)
+    events = audit.recent(get_store_for(request.app), org.org_id, 300, action[:40])
+    return _page(request, "audit.html", {"section": "audit", "org": org, "can_admin": True, "is_owner": org.role == "owner", "local": a.local, "base": "", "tq": "",
+                                         "events": events, "action": action[:40], "title": "Audit log", "error": None})
+
+
+@router.get("/o/{org}/settings/roles", response_class=HTMLResponse)
+def roles_page(request: Request, org: OrgCtx = Depends(resolve_org)):
+    a = get_auth(request)
+    return _page(request, "roles.html", {"section": "roles", "org": org, "can_admin": role_at_least(org.role, "admin"), "is_owner": org.role == "owner", "local": a.local,
+                                         "base": "", "tq": "", "roles": ROLES, "title": "Roles", "error": None})

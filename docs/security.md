@@ -19,3 +19,11 @@
   is run in CI.
 
 Report vulnerabilities privately to the maintainer rather than in a public issue.
+
+## Audit log and roles
+
+Server mode records sensitive changes in an **audit log** (Settings, Audit log, admins and owners): who (email), what (`member.role`, `token.create`,
+`gateway.credential.rotate`, `gateway.limits`, `alert.create`, `org.sso`, `project.delete` and so on), a target made of ids and slugs, the client address and
+the time. Only successful changes are recorded, and **request bodies never are**, so keys, passwords and tokens cannot appear in it. Events are kept for a year.
+The address is the connection's peer (behind a reverse proxy, the proxy). A new sensitive route has to be added to `audit.RULES` to be recorded.
+The **Roles** page lists what viewer, member, admin and owner can do; roles are fixed levels, there are no custom roles.
