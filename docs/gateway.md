@@ -14,15 +14,26 @@ In local mode (no login) no token is needed: `base_url="http://localhost:8765/ga
 Endpoints: `POST /gateway/v1/chat/completions` (streaming supported), `POST /gateway/v1/embeddings`, `GET /gateway/v1/models`.
 Optional request headers: `traceparent` (the gateway span joins your trace), `x-openlogfire-user`, `x-openlogfire-session`.
 
-## Add models from the UI
+## Credentials and models (from the UI)
 
-On the project's **Gateway** page an admin can **Add a model**: a name (what callers put in `model=`), the provider's base URL, the
-provider's model id, an API key, optional prices and fallbacks. **Test** sends a one-token request to check the URL and key, and each
-model is also covered by the daily health check (failures go to that project's webhooks only). Models added here belong to the
-project and replace a server-wide model of the same name; other projects never see them or their keys.
-The key is stored in the database file in plain text (it must be sent to the provider; same trust as webhook secrets), shown
-only as its last 4 characters, and never returned by the API. Prefer `key_env` in the server config when you can.
-The same actions exist as an API: `GET/POST /api/gateway/models`, `DELETE /api/gateway/models/<id>`, `POST /api/gateway/models/<id>/test`.
+On the project's **Gateway** page an admin works in two steps, like LiteLLM:
+
+1. **Credentials**: save a provider once: a name, a provider (OpenAI, Groq, Together, Gemini, Mistral, DeepSeek, OpenRouter, Ollama or *custom*; the
+   base URL is filled from the provider, check the presets against its documentation) and the API key. **The key is encrypted in the database**
+   (HMAC-SHA256 counter-mode stream plus HMAC tag, bound to the project and credential name; see `src/traceviewer/crypto.py`) and is never shown again,
+   only its last 4 characters. **Replace key** rotates it.
+2. **Models**: a name callers put in `model=`, the credential to use, the provider's model id, optional prices and fallbacks. **Test** sends a one-token
+   request; each model is also covered by the daily health check (failures go to that project's webhooks only).
+
+Credentials and models belong to the project and replace a server-wide model of the same name; other projects never see them. The same actions exist as an
+API: `GET/POST /api/gateway/credentials`, `POST /api/gateway/credentials/<id>/key`, `DELETE /api/gateway/credentials/<id>` (refused while a model uses it),
+and `GET/POST /api/gateway/models`, `DELETE /api/gateway/models/<id>`, `POST /api/gateway/models/<id>/test`. Posting a model with an inline `url` and `key`
+creates its credential for you.
+
+**The master key.** Stored keys are protected by `OPENLOGFIRE_SECRET_KEY`, or by a random key generated once into `<data dir>/secret.key` (mode 0600).
+Back that file up separately from the database (a database copy alone cannot decrypt the keys). If it is lost or changed, the stored keys cannot be read
+and must be entered again (**Replace key**); until then no key is sent upstream. The cipher is built from the standard library and has not been
+externally reviewed; swap in AES-GCM from `cryptography` if your policy requires it.
 
 ## Configure on the server
 
