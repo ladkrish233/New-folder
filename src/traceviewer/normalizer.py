@@ -47,6 +47,10 @@ PRICES = {
 _SNAPSHOT = re.compile(r"-\d{4}-\d{2}-\d{2}$")
 
 
+_HTTP_NAME = re.compile(r"(GET|POST|PUT|PATCH|DELETE|HEAD|OPTIONS)\b|/")
+_HTTP_KEYS = ("http.method", "http.request.method", "http.route", "url.path")
+
+
 def _kind(attrs: dict[str, Any], name: str) -> str:
     op = attrs.get("gen_ai.operation.name")
     if isinstance(op, str) and op in _OPS:  # non-hashable attrs (lists/dicts) must not raise
@@ -55,6 +59,8 @@ def _kind(attrs: dict[str, Any], name: str) -> str:
         v = attrs.get(k)
         if isinstance(v, str) and v.lower() in _VENDOR_KINDS:
             return _VENDOR_KINDS[v.lower()]
+    if _HTTP_NAME.match(name) or any(k in attrs for k in _HTTP_KEYS):  # a route like "POST /chat" is not an LLM call
+        return "other"
     return next((k for rx, k in _NAME_RULES if rx.search(name)), "other")
 
 

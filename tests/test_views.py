@@ -73,3 +73,27 @@ def test_all_traces_shows_everything(client):
     html = client.get("/?all=1").text
     assert 'data-all="1" aria-pressed="true"' in html
     assert "POST /chat" in html and "GET /health" in html and 'class="spanlink synth"' not in html
+
+
+def test_web_route_root_is_hidden_and_the_row_is_named_after_the_agent():
+    """POST /chat > invoke_agent > (chat, tool): the list shows the agent, never the HTTP route."""
+    from traceviewer.ui import _rows
+    spans = [_sp(1, name="POST /chat", semantic_kind="other", attributes='{"http.method":"POST"}'),
+             _sp(2, parent=1, name="invoke_agent support-agent", operation_name="invoke_agent", semantic_kind="agent"),
+             _sp(3, parent=2, name="chat gpt-4o", operation_name="chat", semantic_kind="llm"),
+             _sp(4, parent=2, name="execute_tool find_invoice", operation_name="execute_tool", semantic_kind="tool")]
+    rows, _ = _rows(spans)
+    assert [r["label"] for r in rows if r["depth"] == 0] == ["invoke_agent support-agent"]
+    assert "POST /chat" not in [r["label"] for r in rows]
+
+
+@pytest.mark.parametrize("name,attrs", [
+    ("POST /chat", {"http.method": "POST"}),
+    ("GET /agents/run", {"http.request.method": "GET"}),
+    ("/v1/completions", {"http.route": "/v1/completions"}),
+])
+def test_http_spans_are_never_classified_by_name(name, attrs):
+    import json
+    from traceviewer.normalizer import normalize_span
+    s = Span(trace_id=b"t" * 16, span_id=b"\x01" * 8, name=name, attributes=json.dumps(attrs))
+    assert normalize_span(s, None).semantic_kind == "other"
