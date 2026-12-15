@@ -260,8 +260,8 @@ def test_health_interval_is_per_project_and_validated(srv, provider):
 
 def test_settings_form_and_page(srv):
     a = srv.login("a@x.io")
-    page = a.get("/o/acme/p/app/gateway")
+    page = a.get("/o/acme/p/app/gateway/health")
     assert 'name="health_hours"' in page.text
     r = a.post("/o/acme/p/app/gateway/settings", data={"csrf": csrf_of(page.text), "health_hours": "12"})
-    assert r.status_code == 303 and 'value="12"' in a.get("/o/acme/p/app/gateway").text
+    assert r.status_code == 303 and 'value="12"' in a.get("/o/acme/p/app/gateway/health").text
     assert a.post("/o/acme/p/app/gateway/settings", data={"csrf": "bad", "health_hours": "12"}).status_code == 403

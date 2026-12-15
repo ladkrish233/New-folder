@@ -4,6 +4,7 @@ server. The health page and API are per project (read) with the check-now action
 
 from __future__ import annotations
 
+import time
 from datetime import datetime, timezone
 from urllib.parse import quote
 
@@ -94,18 +95,49 @@ def _when(ts) -> str:
 templates.env.filters["utc"] = _when
 
 
-@router.get("/gateway", response_class=HTMLResponse)
-def gateway_page(request: Request, theme: str = "", store: Store = Depends(get_store), scope: Scope = Depends(ui_scope)):
+TABS = {"overview": "", "providers": "/providers", "models": "/models", "health": "/health"}
+
+
+def _page(request: Request, theme: str, store: Store, scope: Scope, tab: str):
+    admin = scope.role in ("owner", "admin")
     try:
         cfg, problem = gateway.effective_config(store, scope.project_id), None
     except GatewayError as e:
         cfg, problem = {"models": []}, str(e)
+    creds, models, rows = gateway_models.list_credentials(store, scope.project_id, admin), gateway_models.list_models(store, scope.project_id, admin), _rows(store, scope)
+    with store.catalog() as c:
+        u = c.execute("SELECT usd, calls FROM gateway_spend WHERE project_id = ? AND day = ?", (scope.project_id, gateway._day(time.time()))).fetchone()
+    latest: dict[str, dict] = {}
+    for r in rows:  # newest first: the first row per target is its current state
+        latest.setdefault(r["target"], r)
+    stats = {"providers": len(creds), "models": len({m["name"] for m in models} | {d["name"] for d in cfg["models"] if d["name"] != "*"}), "calls": u["calls"] if u else 0,
+             "spend": u["usd"] if u else 0.0, "ok": sum(1 for r in latest.values() if r["ok"]), "bad": sum(1 for r in latest.values() if not r["ok"])}
     return templates.TemplateResponse(request, "gateway.html", {
-        "rows": _rows(store, scope), "names": sorted({d["name"] for d in cfg["models"]}), "configured": bool(cfg["models"]), "problem": problem,
+        "tab": tab, "gw_tab": tab, "rows": rows, "names": sorted({d["name"] for d in cfg["models"]}), "configured": bool(cfg["models"]), "problem": problem, "stats": stats,
         "limits": {k: cfg.get(k) for k in ("rpm", "daily_budget_usd", "cache_ttl_s", "retries")} if cfg["models"] else {},
-        "can_check": scope.role in ("owner", "admin"), "theme": _theme(theme), "models": gateway_models.list_models(store, scope.project_id, scope.role in ("owner", "admin")),
-        "credentials": gateway_models.list_credentials(store, scope.project_id, scope.role in ("owner", "admin")), "presets": gateway_models.PRESETS,
-        "hours": gateway.health_hours(store, scope.project_id), "api_base": f"{scope.base}/gateway/v1", "checked": request.query_params.get("checked"), "msg": (request.query_params.get("msg") or "")[:300]})
+        "can_check": admin, "theme": _theme(theme), "models": models, "credentials": creds, "presets": gateway_models.PRESETS,
+        "hours": gateway.health_hours(store, scope.project_id), "api_base": f"{scope.base}/gateway/v1", "checked": request.query_params.get("checked"),
+        "msg": (request.query_params.get("msg") or "")[:300]})
+
+
+@router.get("/gateway", response_class=HTMLResponse)
+def gateway_page(request: Request, theme: str = "", store: Store = Depends(get_store), scope: Scope = Depends(ui_scope)):
+    return _page(request, theme, store, scope, "overview")
+
+
+@router.get("/gateway/providers", response_class=HTMLResponse)
+def gateway_providers(request: Request, theme: str = "", store: Store = Depends(get_store), scope: Scope = Depends(ui_scope)):
+    return _page(request, theme, store, scope, "providers")
+
+
+@router.get("/gateway/models", response_class=HTMLResponse)
+def gateway_models_page(request: Request, theme: str = "", store: Store = Depends(get_store), scope: Scope = Depends(ui_scope)):
+    return _page(request, theme, store, scope, "models")
+
+
+@router.get("/gateway/health", response_class=HTMLResponse)
+def gateway_health_page(request: Request, theme: str = "", store: Store = Depends(get_store), scope: Scope = Depends(ui_scope)):
+    return _page(request, theme, store, scope, "health")
 
 
 @router.post("/gateway/check")
@@ -116,7 +148,7 @@ async def gateway_check(request: Request, store: Store = Depends(get_store), sco
         res = await run_in_threadpool(gateway.check_now, store, scope.project_id)
     except GatewayError as e:
         raise HTTPException(e.status, str(e)) from None
-    return RedirectResponse(f"{scope.base}/gateway{scope.tq}{'&' if scope.tq else '?'}checked={len(res)}", 303)
+    return RedirectResponse(f"{scope.base}/gateway/health{scope.tq}{'&' if scope.tq else '?'}checked={len(res)}", 303)
 
 
 # -- models: add / test / remove (admins) --------------------------------------------------------------------
@@ -155,9 +187,9 @@ async def api_test_model(model_id: int, store: Store = Depends(get_store), scope
     return r
 
 
-def _back(scope: Scope, msg: str = ""):
+def _back(scope: Scope, msg: str = "", tab: str = ""):
     sep = "&" if scope.tq else "?"
-    return RedirectResponse(f"{scope.base}/gateway{scope.tq}{sep + 'msg=' + quote(msg) if msg else ''}", 303)
+    return RedirectResponse(f"{scope.base}/gateway{TABS.get(tab, '')}{scope.tq}{sep + 'msg=' + quote(msg) if msg else ''}", 303)
 
 
 @router.post("/gateway/models")
@@ -165,7 +197,7 @@ async def ui_add_model(request: Request, store: Store = Depends(get_store), scop
     form = await read_form(request)
     need(scope, "admin")
     m = _gw(gateway_models.add_model, store, scope.project_id, form)
-    return _back(scope, f"Added {m['name']}. Use Test to check the key and URL.")
+    return _back(scope, f"Added {m['name']}. Use Test to check the key and URL.", "models")
 
 
 @router.post("/gateway/models/{model_id}/delete")
@@ -174,7 +206,7 @@ async def ui_remove_model(model_id: int, request: Request, store: Store = Depend
     need(scope, "admin")
     if not gateway_models.remove_model(store, scope.project_id, model_id):
         raise HTTPException(404, "model not found")
-    return _back(scope, "Model removed.")
+    return _back(scope, "Model removed.", "models")
 
 
 @router.post("/gateway/models/{model_id}/test")
@@ -184,7 +216,7 @@ async def ui_test_model(model_id: int, request: Request, store: Store = Depends(
     r = await run_in_threadpool(gateway.probe_model, store, scope.project_id, model_id)
     if r is None:
         raise HTTPException(404, "model not found")
-    return _back(scope, f"{r['target']}: ok, {r['latency_ms']} ms" if r["ok"] else f"{r['target']}: FAILED - {r['error']}")
+    return _back(scope, f"{r['target']}: ok, {r['latency_ms']} ms" if r["ok"] else f"{r['target']}: FAILED - {r['error']}", "models")
 
 
 # -- credentials (admins) --------------------------------------------------------------------------------------
@@ -219,7 +251,7 @@ async def ui_add_credential(request: Request, store: Store = Depends(get_store),
     form = await read_form(request)
     need(scope, "admin")
     c = _gw(gateway_models.add_credential, store, scope.project_id, form)
-    return _back(scope, f"Saved credential {c['name']} (the key is encrypted). Now add a model that uses it.")
+    return _back(scope, f"Saved credential {c['name']} (the key is encrypted). Now add a model that uses it.", "providers")
 
 
 @router.post("/gateway/credentials/{cid}/rotate")
@@ -228,7 +260,7 @@ async def ui_rotate_credential(cid: int, request: Request, store: Store = Depend
     need(scope, "admin")
     if not _gw(gateway_models.rotate_credential, store, scope.project_id, cid, form.get("key")):
         raise HTTPException(404, "credential not found")
-    return _back(scope, "Key replaced.")
+    return _back(scope, "Key replaced.", "providers")
 
 
 @router.post("/gateway/credentials/{cid}/delete")
@@ -237,7 +269,7 @@ async def ui_remove_credential(cid: int, request: Request, store: Store = Depend
     need(scope, "admin")
     if not _gw(gateway_models.remove_credential, store, scope.project_id, cid):
         raise HTTPException(404, "credential not found")
-    return _back(scope, "Credential removed.")
+    return _back(scope, "Credential removed.", "providers")
 
 
 # -- health interval (admins) ----------------------------------------------------------------------------------
@@ -257,4 +289,4 @@ async def ui_settings(request: Request, store: Store = Depends(get_store), scope
     form = await read_form(request)
     need(scope, "admin")
     h = _gw(gateway.set_health_hours, store, scope.project_id, form.get("health_hours"))
-    return _back(scope, "Automatic health checks are off." if h == 0 else f"The health check will run every {h:g} hours.")
+    return _back(scope, "Automatic health checks are off." if h == 0 else f"The health check will run every {h:g} hours.", "health")

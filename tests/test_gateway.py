@@ -349,9 +349,9 @@ def test_health_api_page_and_check_now_permissions(w, up, monkeypatch, tmp_path)
     assert m.post(url + "/check", json={}).status_code == 403
     assert b.get(url).status_code == 404  # another tenant
     assert "@" in a.get(url).json()[0]["target"] and "@" not in m.get(url).json()[0]["target"]  # hosts are for admins
-    page = a.get("/o/acme/p/app/gateway")
-    assert page.status_code == 200 and "LLM gateway" in page.text and "Check now" in page.text and "m@127.0.0.1" in page.text
-    assert "Check now" not in m.get("/o/acme/p/app/gateway").text
+    page = a.get("/o/acme/p/app/gateway/health")
+    assert page.status_code == 200 and "Health" in page.text and "Check now" in page.text and "m@127.0.0.1" in page.text
+    assert "Check now" not in m.get("/o/acme/p/app/gateway/health").text and m.get("/o/acme/p/app/gateway").status_code == 200
     tok = csrf_of(page.text)
     assert a.post("/o/acme/p/app/gateway/check", data={"csrf": "bad"}).status_code == 403
     assert a.post("/o/acme/p/app/gateway/check", data={"csrf": tok}).status_code == 303 and len(u.seen) == 1  # throttled: the server-wide probe ran under a minute ago
@@ -459,20 +459,20 @@ def test_scheduler_checks_project_models_daily(w, up):
 def test_models_ui_add_test_remove_and_key_never_shown(w, up):
     u = up()
     a, m = w.srv.login("a@x.io"), w.srv.login("m@x.io")
-    page = a.get("/o/acme/p/app/gateway")
+    page = a.get("/o/acme/p/app/gateway/providers")
     tok = csrf_of(page.text)
     cred = {"name": "openai-prod", "provider": "custom", "base_url": u.url, "key": SECRET}
     assert a.post("/o/acme/p/app/gateway/credentials", data={**cred, "csrf": "bad"}).status_code == 403
-    assert m.post("/o/acme/p/app/gateway/credentials", data={**cred, "csrf": csrf_of(m.get("/o/acme/p/app/gateway").text)}).status_code == 403
+    assert m.post("/o/acme/p/app/gateway/credentials", data={**cred, "csrf": csrf_of(m.get("/o/acme/p/app/gateway/providers").text)}).status_code == 403
     assert a.post("/o/acme/p/app/gateway/credentials", data={**cred, "csrf": tok}).status_code == 303
     cid = a.get("/o/acme/p/app/api/gateway/credentials").json()[0]["id"]
     form = {"name": "fast", "credential_id": str(cid), "model": "real-mini", "price_in": "0.15", "price_out": "0.6", "fallbacks": "smart"}
     assert a.post("/o/acme/p/app/gateway/models", data={**form, "csrf": "bad"}).status_code == 403
-    assert m.post("/o/acme/p/app/gateway/models", data={**form, "csrf": csrf_of(m.get("/o/acme/p/app/gateway").text)}).status_code == 403
+    assert m.post("/o/acme/p/app/gateway/models", data={**form, "csrf": csrf_of(m.get("/o/acme/p/app/gateway/providers").text)}).status_code == 403
     assert a.post("/o/acme/p/app/gateway/models", data={**form, "csrf": tok}).status_code == 303
-    page = a.get("/o/acme/p/app/gateway")
+    page = a.get("/o/acme/p/app/gateway/models")
     assert "real-mini" in page.text and "openai-prod" in page.text and "...3456" in page.text and SECRET not in page.text and "Add model" in page.text
-    assert "Add model" not in m.get("/o/acme/p/app/gateway").text and SECRET not in m.get("/o/acme/p/app/gateway").text
+    assert "Add model" not in m.get("/o/acme/p/app/gateway/models").text and SECRET not in m.get("/o/acme/p/app/gateway/models").text and SECRET not in a.get("/o/acme/p/app/gateway/providers").text
     mid = a.get(API).json()[0]["id"]
     r = a.post(f"/o/acme/p/app/gateway/models/{mid}/test", data={"csrf": tok})
     assert r.status_code == 303 and "ok" in a.get(r.headers["location"]).text and len(u.seen) == 1 and u.seen[0][1] == f"Bearer {SECRET}"
@@ -614,3 +614,23 @@ def test_playground_page_states_and_session_calls_through_the_gateway(w, up):
     assert r.status_code == 200 and r.headers["x-openlogfire-trace-id"] and u.seen[-1][2]["model"] == "real"
     assert a.post("/o/acme/p/app/gateway/v1/chat/completions", json=chat("fast"), headers={"X-CSRF-Token": "bad"}).status_code == 403
     assert w.srv.client().get(page).status_code in (303, 401)
+
+
+def test_gateway_tabs_overview_states_and_sidebar_menu(w, up):
+    u = up()
+    a, m = w.srv.login("a@x.io"), w.srv.login("m@x.io")
+    base = "/o/acme/p/app/gateway"
+    fresh = a.get(base).text
+    assert "Gateway is not set up yet" in fresh and f'href="{base}/providers"' in fresh and "Cost tracking and limits" in fresh
+    assert "Ask an admin" in m.get(base).text and 'class="btnlink primary"' not in m.get(base).text and 'class="btnlink primary"' in fresh
+    for tab, word in (("providers", "Add a provider"), ("models", "Add a"), ("health", "Schedule")):
+        t = a.get(f"{base}/{tab}").text
+        assert word in t and 'aria-label="Gateway"' in t and "Main menu" in t and f'href="{base}/health"' in t  # the sub-menu replaces the project menu
+    assert "Add a provider first" in a.get(f"{base}/models").text or "provider</a> first" in a.get(f"{base}/models").text
+    cid = a.post(CRED, json={"name": "prod", "base_url": u.url, "key": "k" * 12}).json()["id"]
+    a.post("/o/acme/p/app/api/gateway/models", json={"name": "fast", "credential_id": cid})
+    w.post(chat("fast"))
+    ov = a.get(base).text
+    assert "Calls today" in ov and "Spend today" in ov and "Connect" in ov and "Gateway is not set up yet" not in ov and ">1</b>" in ov
+    assert "<option value=\"" + str(cid) + "\">prod</option>" in a.get(f"{base}/models").text
+    assert w.srv.client().get(base).status_code in (303, 401) and w.srv.login("b@x.io").get(base).status_code == 404

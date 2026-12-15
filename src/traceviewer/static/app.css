@@ -302,3 +302,12 @@ body.auth .authbrand{display:flex;justify-content:center;align-items:center;gap:
 body.auth .page{display:flex;flex-direction:column;align-items:center;justify-content:center;max-width:none;margin:0;padding:24px;min-height:100vh}body.auth .content{padding:0}.authbrand .k{fill:var(--brand);stroke:none;width:30px;height:30px}
 .settings{max-width:1100px;margin:0}
 .ngroup2{padding:14px 8px 4px;font-size:11px;font-weight:500;letter-spacing:.07em;text-transform:uppercase;color:var(--muted)}.nl.back{margin:2px 0 0}.settings.one{display:block;max-width:1100px}
+
+/* product-area pages (Gateway): header with actions, notes, cards, form grids */
+.phead{display:flex;align-items:flex-start;justify-content:space-between;gap:16px;margin-bottom:18px}.phead h1{margin:0}.sub{margin:2px 0 0;color:var(--muted)}.pacts{display:flex;gap:8px;align-items:center}
+.note{border:1px solid var(--bd);border-radius:8px;background:var(--surface);padding:10px 14px;margin:0 0 14px}.note.ok{border-color:#9bd3b3;background:#eef9f2;color:#1b5e3a}.note.err{border-color:#f0b4b4;background:#fdf0f0;color:#9b1c1c}
+.card.pad{padding:16px 20px;margin:0 0 16px}.card.pad h2,.card.hero h2{margin:0 0 6px;font-size:15px}.card.tbl{margin:0 0 16px;overflow:hidden}.card.tbl table.grid{border:0;border-radius:0}.empty-row{text-align:center;color:var(--muted);padding:22px!important}
+.fgrid{display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:14px 16px;align-items:end}.fgrid>h2,.fgrid>.wide,.fgrid>.factions{grid-column:1/-1;margin:0}.fgrid label{display:flex;flex-direction:column;gap:4px;font-size:12px;font-weight:500;color:var(--muted)}.fgrid input,.fgrid select{width:100%}.fgrid.slim{max-width:640px}
+.factions{display:flex;gap:8px}.hero{text-align:center;padding:48px 24px;margin:0 0 16px}.hero .heroic{width:56px;height:56px;border-radius:50%;background:var(--page);border:1px solid var(--bd);display:grid;place-items:center;margin:0 auto 14px;color:var(--muted)}.hero .heroic .ic{width:24px;height:24px}.hero .btnlink{margin-top:8px}
+.feat{display:grid;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));gap:14px}.feat .card.pad{margin:0}.feat h3{margin:0 0 4px;font-size:14px}.chips{display:flex;gap:6px;flex-wrap:wrap;margin:12px 0 0}.chip{border:1px solid var(--bd);border-radius:999px;padding:2px 10px;font-size:12px;color:var(--muted)}
+.gw .tiles{margin-bottom:16px}

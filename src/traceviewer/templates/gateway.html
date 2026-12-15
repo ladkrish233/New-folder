@@ -1,52 +1,75 @@
 {% extends "base.html" %}{% block title %}Gateway - {{ scope.project_name }}{% endblock %}
-{% block body %}<section class="pane">
-<h1>LLM gateway</h1>
-{% if problem %}<p class="pill exc">{{ problem }}</p>{% endif %}
-{% if not configured %}<p class="muted">Not configured. Set <code>OPENLOGFIRE_GATEWAY_URL</code> (and <code>OPENLOGFIRE_GATEWAY_KEY</code>) on the server, or point <code>OPENLOGFIRE_GATEWAY_CONFIG</code> at a model list file. See docs/gateway.md.</p>
-{% else %}<p class="muted small">Models: {% for n in names %}<code>{{ n }}</code> {% endfor %}{% if limits.rpm %}&middot; {{ limits.rpm|int }} requests/min{% endif %}{% if limits.daily_budget_usd %}&middot; budget ${{ limits.daily_budget_usd }}/day{% endif %}{% if limits.cache_ttl_s %}&middot; cache {{ limits.cache_ttl_s|int }}s{% endif %}</p>{% endif %}
-{% if msg %}<p class="reveal" role="status">{{ msg }}</p>{% endif %}
-<h2>Credentials</h2>
-<p class="muted small">Save a provider once, with its API key. Keys are encrypted in the database and never shown again (only the last 4 characters).</p>
-<table class="grid"><thead><tr><th>Name</th><th>Provider</th><th>Base URL</th><th>Key</th><th class="r">Models</th><th></th></tr></thead><tbody>
-{% for c in credentials %}<tr><td><code>{{ c.name }}</code></td><td>{{ c.provider }}</td><td class="mono">{{ c.base_url }}</td><td class="mono">{{ c.key_hint }}</td><td class="r">{{ c.models }}</td>
-<td class="r">{% if can_check %}<form method="post" action="{{ base }}/gateway/credentials/{{ c.id }}/rotate{{ tq }}" class="inline"><input type="hidden" name="csrf" value="{{ csrf }}"><input name="key" type="password" autocomplete="off" placeholder="new key" size="14" required><button type="submit">Replace key</button></form>
-<form method="post" action="{{ base }}/gateway/credentials/{{ c.id }}/delete{{ tq }}" class="inline" data-confirm="Remove credential {{ c.name }}?"><input type="hidden" name="csrf" value="{{ csrf }}"><button class="danger" type="submit">Remove</button></form>{% endif %}</td></tr>
-{% else %}<tr><td colspan="6" class="muted">No credentials yet.</td></tr>{% endfor %}</tbody></table>
-{% if can_check %}<form method="post" action="{{ base }}/gateway/credentials{{ tq }}" class="row-form"><input type="hidden" name="csrf" value="{{ csrf }}">
-<label>Name<input name="name" required maxlength="80" placeholder="openai-prod"></label>
-<label>Provider<select name="provider" data-presets>{% for p, u in presets.items() %}<option value="{{ p }}" data-url="{{ u }}">{{ p }}</option>{% endfor %}</select></label>
-<label>Base URL<input name="base_url" type="url" size="36" placeholder="filled from the provider"></label>
-<label>API key<input name="key" type="password" autocomplete="off" maxlength="500" placeholder="sk-..."></label>
-<button class="primary" type="submit">Save credential</button></form>
-<p class="muted small">Works with any OpenAI-compatible endpoint (also Azure OpenAI, vLLM, LiteLLM, your own: choose <i>custom</i>). The provider URLs are presets; check them against the provider's documentation.</p>{% endif %}
-<h2>Models</h2>
-<table class="grid"><thead><tr><th>Name</th><th>Credential</th><th>Provider model</th><th class="r">Price / 1M tokens</th><th>Fallbacks</th><th></th></tr></thead><tbody>
-{% for m in models %}<tr><td><code>{{ m.name }}</code></td><td>{{ m.credential }} <span class="muted small">({{ m.provider }}, {{ m.key }})</span></td><td class="mono">{{ m.model }}</td>
-<td class="r">{% if m.price_in is not none %}${{ m.price_in }} in / ${{ m.price_out }} out{% endif %}</td><td>{{ m.fallbacks|join(', ') }}</td>
-<td class="r">{% if can_check %}<form method="post" action="{{ base }}/gateway/models/{{ m.id }}/test{{ tq }}" class="inline"><input type="hidden" name="csrf" value="{{ csrf }}"><button type="submit">Test</button></form>
-<form method="post" action="{{ base }}/gateway/models/{{ m.id }}/delete{{ tq }}" class="inline" data-confirm="Remove model {{ m.name }}?"><input type="hidden" name="csrf" value="{{ csrf }}"><button class="danger" type="submit">Remove</button></form>{% endif %}</td></tr>
-{% else %}<tr><td colspan="6" class="muted">No models added here{% if configured %}; the server-wide ones above are used{% endif %}.</td></tr>{% endfor %}</tbody></table>
-{% if can_check %}<form method="post" action="{{ base }}/gateway/models{{ tq }}" class="row-form"><input type="hidden" name="csrf" value="{{ csrf }}">
-<label>Name<input name="name" required maxlength="80" placeholder="fast" title="what callers put in model="></label>
-<label>Credential<select name="credential_id" required>{% for c in credentials %}<option value="{{ c.id }}">{{ c.name }}</option>{% else %}<option value="">add a credential first</option>{% endfor %}</select></label>
-<label>Provider model<input name="model" maxlength="200" placeholder="gpt-4o-mini (blank = same as name)"></label>
-<label>Price in<input name="price_in" size="6" inputmode="decimal" placeholder="0.15"></label><label>Price out<input name="price_out" size="6" inputmode="decimal" placeholder="0.60"></label>
-<label>Fallbacks<input name="fallbacks" size="16" placeholder="smart, backup"></label>
-<button class="primary" type="submit">Add model</button></form>
-<p class="muted small">Prices are USD per 1M tokens and optional (they fill the cost column). Several models with the same name share the load; <i>Fallbacks</i> are tried when all of them fail.</p>{% endif %}
-<h2>Use it</h2>
-<p class="muted small">Any OpenAI-compatible client. The API key is this project's write token; the provider key never leaves the server. Every call becomes a trace.</p>
+{% block body %}{% set titles = {'overview': 'Gateway', 'providers': 'Providers', 'models': 'Models', 'health': 'Health'} %}
+{% set subs = {'overview': 'Route LLM calls through a single endpoint with built-in spending limits, fallbacks, and usage tracking.',
+ 'providers': 'Save a provider once with its API key. Keys are encrypted at rest and never shown again.',
+ 'models': 'The names your apps use. Each points at a provider and a model id; several models with one name share the load.',
+ 'health': 'A one-token check of every model on a schedule. Failures and recoveries go to your notification channels.'} %}
+<section class="pane gw">
+<div class="phead"><div><h1>{{ titles[tab] }}</h1><p class="sub">{{ subs[tab] }}</p></div>
+<div class="pacts">{% if tab == 'overview' and credentials %}<a class="btnlink" href="{{ base }}/playground{{ tq }}">Open Playground</a><a class="btnlink" href="{{ base }}/llms{{ tq }}">LLM usage</a>{% endif %}
+{% if tab == 'health' and can_check and configured %}<form method="post" action="{{ base }}/gateway/check{{ tq }}" class="inline"><input type="hidden" name="csrf" value="{{ csrf }}"><button type="submit" class="primary">Check now</button></form>{% endif %}</div></div>
+{% if problem %}<div class="note err" role="alert">{{ problem }}</div>{% endif %}
+{% if msg %}<div class="note ok" role="status">{{ msg }}</div>{% endif %}
+{% if checked and tab == 'health' %}<div class="note ok" role="status">Checked {{ checked }} target{{ '' if checked == '1' else 's' }}.</div>{% endif %}
+
+{% if tab == 'overview' %}
+{% if not credentials and not configured %}
+<div class="card hero"><div class="heroic"><svg class="ic" aria-hidden="true"><use href="#i-gateway"/></svg></div><h2>Gateway is not set up yet</h2>
+<p class="muted">Add a provider and a model, then point any OpenAI-compatible client at one endpoint. Every call is traced, priced and limited.</p>
+{% if can_check %}<a class="btnlink primary" href="{{ base }}/gateway/providers{{ tq }}">Add a provider</a>{% else %}<p class="muted small">Ask an admin of this project to add a provider.</p>{% endif %}</div>
+<div class="feat"><div class="card pad"><h3>Cost tracking and limits</h3><p class="muted">Per-call cost from your own prices, a daily budget and a request rate limit per project.</p></div>
+<div class="card pad"><h3>Routing and failover</h3><p class="muted">Several models can share a name: load is spread, failing ones cool down, fallbacks take over.</p></div>
+<div class="card pad"><h3>Observability</h3><p class="muted">Every call becomes a trace with messages, tokens and latency, next to the rest of your agent runs.</p></div></div>
+{% else %}
+<div class="tiles"><div class="tile"><span>Providers</span><b>{{ stats.providers }}</b></div><div class="tile"><span>Models</span><b>{{ stats.models }}</b></div>
+<div class="tile"><span>Calls today</span><b>{{ stats.calls }}</b></div><div class="tile"><span>Spend today</span><b>{{ stats.spend|usd }}</b></div>
+<div class="tile"><span>Health</span><b class="{{ 'err' if stats.bad }}">{% if stats.bad %}{{ stats.bad }} failing{% elif stats.ok %}{{ stats.ok }} ok{% else %}-{% endif %}</b></div></div>
+<div class="card pad"><h2>Connect</h2><p class="muted">Any OpenAI-compatible client. The API key is this project's write token; the provider key never leaves the server, and every call becomes a trace.</p>
 <div class="code"><pre id="code-gw">from openai import OpenAI
 client = OpenAI(base_url="{{ request.url.scheme }}://{{ request.headers.get('host') }}{{ api_base }}", api_key="olf_w_...")
 client.chat.completions.create(model="{{ names[0] if names else 'gpt-4o-mini' }}", messages=[{"role": "user", "content": "hi"}])</pre><button type="button" class="copy" data-copy-target="code-gw">Copy</button></div>
-<h2>Health</h2>
-<p class="muted small">A failure, and the recovery, are sent to this project's notification channels: Slack, Teams, email or the organization admins (<a href="{{ base }}/alerts{{ tq }}">Alerts</a>).{% if checked %} Checked {{ checked }} target(s).{% endif %}</p>
-{% if can_check %}<form method="post" action="{{ base }}/gateway/settings{{ tq }}" class="row-form"><input type="hidden" name="csrf" value="{{ csrf }}">
-<label>Check every (hours, 0 = off)<input name="health_hours" value="{{ '%g'|format(hours) }}" size="5" inputmode="decimal" required></label><button type="submit">Save interval</button></form>
-{% else %}<p class="muted small">Checked every {{ '%g'|format(hours) if hours else 'never' }}{% if hours %} hours{% endif %}.</p>{% endif %}
-{% if can_check and configured %}<form method="post" action="{{ base }}/gateway/check{{ tq }}" class="inline"><input type="hidden" name="csrf" value="{{ csrf }}"><button type="submit">Check now</button></form>{% endif %}
-<table class="grid"><thead><tr><th>When</th><th>Target</th><th>Status</th><th class="r">Latency</th><th>Error</th></tr></thead><tbody>
+{% if limits %}<p class="chips">{% if limits.rpm %}<span class="chip">{{ limits.rpm|int }} requests/min</span>{% endif %}{% if limits.daily_budget_usd %}<span class="chip">${{ limits.daily_budget_usd }}/day budget</span>{% endif %}{% if limits.cache_ttl_s %}<span class="chip">cache {{ limits.cache_ttl_s|int }}s</span>{% endif %}<span class="chip">{{ limits.retries|int }} retr{{ 'y' if limits.retries|int == 1 else 'ies' }}</span></p>{% endif %}</div>
+{% endif %}
+
+{% elif tab == 'providers' %}
+<div class="card tbl"><table class="grid"><thead><tr><th>Name</th><th>Provider</th><th>Base URL</th><th>Key</th><th class="r">Models</th><th></th></tr></thead><tbody>
+{% for c in credentials %}<tr><td><code>{{ c.name }}</code></td><td>{{ c.provider }}</td><td class="mono">{{ c.base_url }}</td><td class="mono">{{ c.key_hint }}</td><td class="r">{{ c.models }}</td>
+<td class="r">{% if can_check %}<form method="post" action="{{ base }}/gateway/credentials/{{ c.id }}/rotate{{ tq }}" class="inline"><input type="hidden" name="csrf" value="{{ csrf }}"><input name="key" type="password" autocomplete="off" placeholder="new key" size="12" required><button type="submit">Replace key</button></form>
+<form method="post" action="{{ base }}/gateway/credentials/{{ c.id }}/delete{{ tq }}" class="inline" data-confirm="Remove credential {{ c.name }}?"><input type="hidden" name="csrf" value="{{ csrf }}"><button class="danger" type="submit">Remove</button></form>{% endif %}</td></tr>
+{% else %}<tr><td colspan="6" class="empty-row">No providers yet. Add one below to start routing calls.</td></tr>{% endfor %}</tbody></table></div>
+{% if can_check %}<form method="post" action="{{ base }}/gateway/credentials{{ tq }}" class="card pad fgrid"><input type="hidden" name="csrf" value="{{ csrf }}"><h2>Add a provider</h2>
+<label>Name<input name="name" required maxlength="80" placeholder="openai-prod"></label>
+<label>Provider<select name="provider" data-presets>{% for p, u in presets.items() %}<option value="{{ p }}" data-url="{{ u }}">{{ p }}</option>{% endfor %}</select></label>
+<label>Base URL<input name="base_url" type="url" placeholder="filled in from the provider"></label>
+<label>API key<input name="key" type="password" autocomplete="off" maxlength="500" placeholder="sk-..."></label>
+<p class="muted small wide">Works with any OpenAI-compatible endpoint (also Azure OpenAI, vLLM, LiteLLM, your own: choose <i>custom</i>). The provider URLs are presets; check them against the provider's documentation.</p>
+<div class="factions"><button class="primary" type="submit">Save provider</button></div></form>{% endif %}
+
+{% elif tab == 'models' %}
+<div class="card tbl"><table class="grid"><thead><tr><th>Name</th><th>Provider</th><th>Model id</th><th class="r">Price per 1M tokens</th><th>Fallbacks</th><th></th></tr></thead><tbody>
+{% for m in models %}<tr><td><code>{{ m.name }}</code></td><td>{{ m.credential }} <span class="muted small">({{ m.provider }}, {{ m.key }})</span></td><td class="mono">{{ m.model }}</td>
+<td class="r">{% if m.price_in is not none %}${{ m.price_in }} in / ${{ m.price_out }} out{% else %}<span class="muted">-</span>{% endif %}</td><td>{{ m.fallbacks|join(', ') }}</td>
+<td class="r">{% if can_check %}<form method="post" action="{{ base }}/gateway/models/{{ m.id }}/test{{ tq }}" class="inline"><input type="hidden" name="csrf" value="{{ csrf }}"><button type="submit">Test</button></form>
+<form method="post" action="{{ base }}/gateway/models/{{ m.id }}/delete{{ tq }}" class="inline" data-confirm="Remove model {{ m.name }}?"><input type="hidden" name="csrf" value="{{ csrf }}"><button class="danger" type="submit">Remove</button></form>{% endif %}</td></tr>
+{% else %}<tr><td colspan="6" class="empty-row">No models added here{% if configured %}; the server-wide ones are used{% endif %}.</td></tr>{% endfor %}</tbody></table></div>
+{% if can_check %}{% if credentials %}<form method="post" action="{{ base }}/gateway/models{{ tq }}" class="card pad fgrid"><input type="hidden" name="csrf" value="{{ csrf }}"><h2>Add a model</h2>
+<label>Name<input name="name" required maxlength="80" placeholder="fast" title="what callers put in model="></label>
+<label>Provider<select name="credential_id" required>{% for c in credentials %}<option value="{{ c.id }}">{{ c.name }}</option>{% endfor %}</select></label>
+<label>Model id<input name="model" maxlength="200" placeholder="gpt-4o-mini (blank = same as name)"></label>
+<label>Fallbacks<input name="fallbacks" placeholder="smart, backup"></label>
+<label>Price in<input name="price_in" inputmode="decimal" placeholder="0.15"></label><label>Price out<input name="price_out" inputmode="decimal" placeholder="0.60"></label>
+<p class="muted small wide">Prices are USD per 1M tokens and optional (they fill the cost column). Several models with the same name share the load; fallbacks are tried when all of them fail.</p>
+<div class="factions"><button class="primary" type="submit">Add model</button></div></form>
+{% else %}<div class="note">Add a <a href="{{ base }}/gateway/providers{{ tq }}">provider</a> first, then models can use it.</div>{% endif %}{% endif %}
+
+{% else %}
+{% if can_check %}<form method="post" action="{{ base }}/gateway/settings{{ tq }}" class="card pad fgrid slim"><input type="hidden" name="csrf" value="{{ csrf }}"><h2>Schedule</h2>
+<label>Check every (hours, 0 = off)<input name="health_hours" value="{{ '%g'|format(hours) }}" inputmode="decimal" required></label><div class="factions"><button type="submit">Save interval</button></div>
+<p class="muted small wide">Failures and recoveries are sent to this project's channels: Slack, Teams, email or the organization admins. Set them up under <a href="{{ base }}/alerts{{ tq }}">Alerts</a>.</p></form>
+{% else %}<p class="muted">Checked every {{ '%g'|format(hours) if hours else 'never' }}{% if hours %} hours{% endif %}.</p>{% endif %}
+<div class="card tbl"><table class="grid"><thead><tr><th>When</th><th>Target</th><th>Status</th><th class="r">Latency</th><th>Error</th></tr></thead><tbody>
 {% for r in rows %}<tr><td>{{ r.checked_at|utc }}</td><td class="mono">{{ r.target }}</td><td>{% if r.ok %}<span class="pill llm"><i></i>ok</span>{% else %}<span class="pill exc">failed{% if r.http_status %} {{ r.http_status }}{% endif %}</span>{% endif %}</td>
 <td class="r">{% if r.latency_ms is not none %}{{ r.latency_ms }} ms{% endif %}</td><td>{{ r.error or '' }}</td></tr>
-{% else %}<tr><td colspan="5" class="muted">No checks yet.</td></tr>{% endfor %}</tbody></table>
+{% else %}<tr><td colspan="5" class="empty-row">No checks yet{% if configured %}. Press Check now to run the first one.{% endif %}</td></tr>{% endfor %}</tbody></table></div>
+{% endif %}
 </section>{% endblock %}
