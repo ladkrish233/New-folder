@@ -50,6 +50,7 @@ def _nav(request: Request) -> dict:
 
 templates = Jinja2Templates(directory=HERE / "templates", context_processors=[_nav])
 static = StaticFiles(directory=HERE / "static")
+templates.env.globals["asset_v"] = __import__("hashlib").sha1(b"".join((HERE / "static" / f).read_bytes() for f in ("app.css", "app.js", "common.js"))).hexdigest()[:10]  # cache-buster: browsers must not keep old CSS/JS after an upgrade
 router = APIRouter()
 
 
@@ -83,6 +84,13 @@ def _clock(ns: int | None, ms: bool = False) -> str:
     return t.strftime("%H:%M:%S") + (f".{t.microsecond // 1000:03d}" if ms else "")
 
 
+def _usd(v) -> str:
+    """Money with enough digits that a $0.0000054 call does not read as $0.0000."""
+    v = float(v or 0)
+    return "$0" if v == 0 else f"${v:.2f}" if v >= 1 else f"${v:.4f}" if v >= 0.01 else f"${v:.6f}"
+
+
+templates.env.filters["usd"] = _usd
 templates.env.filters["ms"] = _ms
 templates.env.filters["dur"] = _human
 templates.env.filters["when"] = _when

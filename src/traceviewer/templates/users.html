@@ -3,7 +3,7 @@
 <h1>Users</h1>
 <table class="grid"><thead><tr><th>User</th><th class="r">Traces</th><th class="r">Errors</th><th class="r">Tokens</th><th class="r">Cost</th><th>Last seen</th></tr></thead><tbody>
 {% for u in users %}<tr><td><a href="{{ base }}/?all=1&amp;user={{ u.user_id|urlencode }}{% if scope.token %}&amp;token={{ scope.token }}{% endif %}">{{ u.user_id }}</a></td>
-<td class="r">{{ u.traces }}</td><td class="r{{ ' err' if u.errors }}">{{ u.errors }}</td><td class="r">{{ u.tokens }}</td><td class="r">${{ '%.4f'|format(u.cost) }}</td><td>{{ u.last_seen_ns|when }}</td></tr>
+<td class="r">{{ u.traces }}</td><td class="r{{ ' err' if u.errors }}">{{ u.errors }}</td><td class="r">{{ u.tokens }}</td><td class="r">{{ u.cost|usd }}</td><td>{{ u.last_seen_ns|when }}</td></tr>
 {% else %}<tr><td colspan="6" class="muted">No users yet. Set <code>user.id</code> (or <code>langfuse.user.id</code>) on a span to see who is using your agent.</td></tr>{% endfor %}</tbody></table>
 {% if not users %}<h2>How to add users</h2>
 <p class="muted small">A user is whatever id your app puts on its spans. Wrap the work for one person (the id can be an email, a customer id, anything stable):</p>

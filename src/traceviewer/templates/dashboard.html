@@ -10,7 +10,7 @@
   <div class="tile"><span>Latency p50</span><b>{{ (d.tiles.p50_ms|int|string ~ ' ms') if d.tiles.p50_ms else '-' }}</b></div>
   <div class="tile"><span>Latency p95</span><b>{{ (d.tiles.p95_ms|int|string ~ ' ms') if d.tiles.p95_ms else '-' }}</b></div>
   <div class="tile"><span>Tokens</span><b>{{ d.tiles.tokens }}</b></div>
-  <div class="tile"><span>Cost</span><b>${{ '%.4f'|format(d.tiles.cost) }}</b></div></div>
+  <div class="tile"><span>Cost</span><b>{{ d.tiles.cost|usd }}</b></div></div>
 <p class="muted small">Latency is the upper edge of the histogram bucket that holds the percentile.</p>
 
 <div class="charts">
@@ -31,7 +31,7 @@
 
 <div class="tables">
 <div><h2>Models</h2><table class="grid"><thead><tr><th>Model</th><th class="r">In</th><th class="r">Out</th><th class="r">Cost</th></tr></thead><tbody>
-{% for m in d.models %}<tr><td><i class="sw c{{ m.color }}"></i>{{ m.model }}</td><td class="r">{{ m.tokens_in }}</td><td class="r">{{ m.tokens_out }}</td><td class="r">${{ '%.4f'|format(m.cost) }}</td></tr>
+{% for m in d.models %}<tr><td><i class="sw c{{ m.color }}"></i>{{ m.model }}</td><td class="r">{{ m.tokens_in }}</td><td class="r">{{ m.tokens_out }}</td><td class="r">{{ m.cost|usd }}</td></tr>
 {% else %}<tr><td colspan="4" class="muted">No model calls.</td></tr>{% endfor %}</tbody></table></div>
 <div><h2>Top tools</h2><table class="grid"><thead><tr><th>Tool</th><th class="r">Calls</th><th class="r">Errors</th></tr></thead><tbody>
 {% for t in d.tools %}<tr><td>{{ t.tool }}</td><td class="r">{{ t.calls }}</td><td class="r{{ ' err' if t.errors }}">{{ t.errors }}</td></tr>

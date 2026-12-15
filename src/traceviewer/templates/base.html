@@ -1,16 +1,35 @@
 <!doctype html>
 <html lang="en"{% if theme %} data-theme="{{ theme }}"{% endif %}><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">{% if csrf %}<meta name="csrf-token" content="{{ csrf }}">{% endif %}
 <title>{% block title %}traceviewer{% endblock %}</title>
-<link rel="stylesheet" href="/static/app.css"></head>
-<body class="{% block bodyclass %}{% endblock %}">{% block header %}<header class="top"><a class="brand" href="/"><svg class="k" viewBox="0 0 16 16" aria-hidden="true"><path d="M8 1.5l6.5 6.5L8 14.5 1.5 8z"/></svg>openlogfire</a>
-{% if org %}<nav class="crumb" aria-label="Breadcrumb">
-<details class="sw"><summary>{{ org.org_name }}</summary><div class="menu">{% for x in orgs %}<a href="/o/{{ x.slug }}/"{% if x.slug == org.org_slug %} aria-current="true"{% endif %}>{{ x.name }}</a>{% endfor %}</div></details>
-{% if scope %}<span class="sep">/</span><details class="sw"><summary>{{ scope.project_name }}</summary><div class="menu">
+<link rel="stylesheet" href="/static/app.css?v={{ asset_v }}"></head>
+<body class="{% block bodyclass %}{% endblock %}">
+<svg width="0" height="0" style="position:absolute" aria-hidden="true"><defs>
+<symbol id="i-traces" viewBox="0 0 16 16"><path d="M2 8h3l2-5 2 10 2-5h3"/></symbol>
+<symbol id="i-users" viewBox="0 0 16 16"><circle cx="8" cy="5.5" r="2.5"/><path d="M3 13.5c.5-3 2.5-4 5-4s4.5 1 5 4"/></symbol>
+<symbol id="i-dashboard" viewBox="0 0 16 16"><rect x="2" y="2" width="5" height="5"/><rect x="9" y="2" width="5" height="3"/><rect x="2" y="9" width="5" height="5"/><rect x="9" y="7" width="5" height="7"/></symbol>
+<symbol id="i-datasets" viewBox="0 0 16 16"><ellipse cx="8" cy="4" rx="5" ry="2"/><path d="M3 4v8c0 1.1 2.2 2 5 2s5-.9 5-2V4M3 8c0 1.1 2.2 2 5 2s5-.9 5-2"/></symbol>
+<symbol id="i-prompts" viewBox="0 0 16 16"><path d="M3 2h7l3 3v9H3z"/><path d="M5.5 8h5M5.5 11h5"/></symbol>
+<symbol id="i-evals" viewBox="0 0 16 16"><circle cx="8" cy="8" r="6"/><path d="M5.5 8.2l1.8 1.8 3.2-3.6"/></symbol>
+<symbol id="i-alerts" viewBox="0 0 16 16"><path d="M4 11V7a4 4 0 018 0v4l1 1.5H3z"/><path d="M6.5 14a1.5 1.5 0 003 0"/></symbol>
+<symbol id="i-gateway" viewBox="0 0 16 16"><path d="M2 5h11l-2.5-2.5M14 11H3l2.5 2.5"/></symbol>
+<symbol id="i-settings" viewBox="0 0 16 16"><path d="M2 4h12M2 8h12M2 12h12"/><circle cx="5" cy="4" r="1.5"/><circle cx="10.5" cy="8" r="1.5"/><circle cx="6.5" cy="12" r="1.5"/></symbol>
+</defs></svg>
+{% macro nav(href, label, icon, on) %}<a class="nl{{ ' on' if on }}" href="{{ href }}"{% if on %} aria-current="page"{% endif %}><svg class="ic" aria-hidden="true"><use href="#i-{{ icon }}"/></svg>{{ label }}</a>{% endmacro %}
+{% block header %}<aside class="side"><a class="brand" href="/"><svg class="k" viewBox="0 0 16 16" aria-hidden="true"><path d="M8 1.5l6.5 6.5L8 14.5 1.5 8z"/></svg>openlogfire</a>
+{% if org %}<nav class="crumb" aria-label="Organization and project">
+<details class="swt"><summary title="Organization">{{ org.org_name }}</summary><div class="menu">{% for x in orgs %}<a href="/o/{{ x.slug }}/"{% if x.slug == org.org_slug %} aria-current="true"{% endif %}>{{ x.name }}</a>{% endfor %}</div></details>
+{% if scope %}<details class="swt"><summary title="Project">{{ scope.project_name }}</summary><div class="menu">
 {% for p in projects %}<a href="/o/{{ org.org_slug }}/p/{{ p.slug }}/"{% if p.slug == scope.project_slug %} aria-current="true"{% endif %}>{{ p.name }}</a>{% endfor %}
 {% if not scope.token %}<a class="more" href="/o/{{ org.org_slug }}/settings/projects">Manage projects</a>{% endif %}</div></details>{% endif %}
-</nav>{% endif %}<span class="grow"></span>
-{% if scope %}<a class="toplink" href="{{ base }}/{{ tq }}">Traces</a><a class="toplink" href="{{ base }}/users{{ tq }}">Users</a><a class="toplink" href="{{ base }}/dashboard{{ tq }}">Dashboard</a><a class="toplink" href="{{ base }}/datasets{{ tq }}">Datasets</a><a class="toplink" href="{{ base }}/prompts{{ tq }}">Prompts</a><a class="toplink" href="{{ base }}/evals{{ tq }}">Evals</a><a class="toplink" href="{{ base }}/alerts{{ tq }}">Alerts</a><a class="toplink" href="{{ base }}/gateway{{ tq }}">Gateway</a>{% endif %}
-{% if org and not (scope and scope.token) %}<a class="toplink" href="/o/{{ org.org_slug }}/settings">Settings</a>{% endif %}
-{% if user %}<span class="who">{{ user.email }}</span><a class="toplink" href="/account">Account</a><form method="post" action="/logout" class="inline"><input type="hidden" name="csrf" value="{{ csrf }}"><button class="linkbtn">Sign out</button></form>{% endif %}</header>{% endblock %}
-{% block main %}<main class="page">{% block body %}{% endblock %}</main>{% endblock %}
-<script src="/static/common.js"></script><script src="/static/app.js"></script></body></html>
+</nav>{% endif %}
+{% if scope %}{% set path = request.url.path %}{% set b = base %}
+<nav class="navs" aria-label="Main"><div class="ngroup">Observe</div>
+{{ nav(b ~ '/' ~ tq, 'Traces', 'traces', path == b ~ '/' or path == b or path.startswith(b ~ '/traces') or path.startswith(b ~ '/sessions')) }}{{ nav(b ~ '/users' ~ tq, 'Users', 'users', path.startswith(b ~ '/users')) }}{{ nav(b ~ '/dashboard' ~ tq, 'Dashboard', 'dashboard', path.startswith(b ~ '/dashboard')) }}
+<div class="ngroup">Build</div>
+{{ nav(b ~ '/prompts' ~ tq, 'Prompts', 'prompts', path.startswith(b ~ '/prompts')) }}{{ nav(b ~ '/datasets' ~ tq, 'Datasets', 'datasets', path.startswith(b ~ '/datasets')) }}{{ nav(b ~ '/evals' ~ tq, 'Evals', 'evals', path.startswith(b ~ '/evals')) }}
+<div class="ngroup">Operate</div>
+{{ nav(b ~ '/gateway' ~ tq, 'Gateway', 'gateway', path.startswith(b ~ '/gateway')) }}{{ nav(b ~ '/alerts' ~ tq, 'Alerts', 'alerts', path.startswith(b ~ '/alerts')) }}</nav>{% endif %}
+<div class="foot">{% if org and not (scope and scope.token) %}{{ nav('/o/' ~ org.org_slug ~ '/settings', 'Settings', 'settings', request.url.path.startswith('/o/' ~ org.org_slug ~ '/settings')) }}{% endif %}
+{% if user %}<span class="who" title="{{ user.email }}">{{ user.email }}</span>{{ nav('/account', 'Account', 'users', request.url.path == '/account') }}<form method="post" action="/logout" class="inline"><input type="hidden" name="csrf" value="{{ csrf }}"><button class="linkbtn nl">Sign out</button></form>{% endif %}</div></aside>{% endblock %}
+<div class="content">{% block main %}<main class="page">{% block body %}{% endblock %}</main>{% endblock %}</div>
+<script src="/static/common.js?v={{ asset_v }}"></script><script src="/static/app.js?v={{ asset_v }}"></script></body></html>

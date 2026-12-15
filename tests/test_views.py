@@ -97,3 +97,8 @@ def test_http_spans_are_never_classified_by_name(name, attrs):
     from traceviewer.normalizer import normalize_span
     s = Span(trace_id=b"t" * 16, span_id=b"\x01" * 8, name=name, attributes=json.dumps(attrs))
     assert normalize_span(s, None).semantic_kind == "other"
+
+
+def test_money_shows_enough_digits():
+    from traceviewer.ui import _usd
+    assert [_usd(v) for v in (None, 0, 5.4e-6, 0.00009, 0.05, 1.5, 12)] == ["$0", "$0", "$0.000005", "$0.000090", "$0.0500", "$1.50", "$12.00"]

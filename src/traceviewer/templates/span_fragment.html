@@ -9,7 +9,7 @@
 {% set sid = span.span_id|hexid %}{% set tid = span.trace_id|hexid %}{% set tsp = sid %}{% include "_thumbs.html" %}{% include "_adddataset.html" %}
 {% if is_agent %}{% set m = metrics %}<p class="runline"><span class="mono">{{ span.model or (m.models[0].model if m.models else "model unknown") }}</span>
   <span>&#8599;{{ m.input if m.input is not none else "-" }} &#8601;{{ m.output if m.output is not none else "-" }}</span>
-  {% if m.cost is not none %}<span>${{ '%.4f'|format(m.cost) }}</span>{% endif %}<span>{{ dur_ns|dur }}</span></p>{% endif %}
+  {% if m.cost is not none %}<span>{{ m.cost|usd }}</span>{% endif %}<span>{{ dur_ns|dur }}</span></p>{% endif %}
 {% if tool %}<div class="toolp">
 <h2>Arguments</h2>{% if tool.args is none %}<p class="empty">No arguments recorded.</p>{% else %}{{ tree(tool.args, false, 1) }}{% endif %}
 <h2>Result</h2>{% if tool.result is none %}<p class="empty">No result recorded.</p>{% else %}{{ resultview(tool.result) }}{% endif %}
@@ -65,7 +65,7 @@
 {% if span.model or span.tokens_in is not none or span.tokens_out is not none or span.cost is not none %}<dl class="facts">
 {% if span.model %}<div><dt>Model</dt><dd class="mono">{{ span.model }}</dd></div>{% endif %}
 {% if span.tokens_in is not none or span.tokens_out is not none %}<div><dt>Tokens in / out</dt><dd class="mono">{{ span.tokens_in if span.tokens_in is not none else "-" }} / {{ span.tokens_out if span.tokens_out is not none else "-" }}</dd></div>{% endif %}
-{% if span.cost is not none %}<div><dt>Cost</dt><dd class="mono">${{ '%.4f'|format(span.cost) }}</dd></div>{% endif %}</dl>{% endif %}
+{% if span.cost is not none %}<div><dt>Cost</dt><dd class="mono">{{ span.cost|usd }}</dd></div>{% endif %}</dl>{% endif %}
 {% set shown = args_full if is_agent else args %}{% if shown %}<h2>Arguments</h2><div class="seg" role="group"><button data-view="py" aria-pressed="true">Python</button><button data-view="js" aria-pressed="false">JSON</button></div>
 <div class="view" data-viewpane="py">{{ tree(shown, true, 1) }}</div><div class="view" data-viewpane="js" hidden>{{ tree(shown, false, 1) }}</div>{% endif %}
 <details class="sec" open><summary>Attributes</summary>{% set at = full_attrs if is_agent else attrs %}{% if at %}{{ tree(at, false, 1) }}{% else %}<p class="empty">No attributes.</p>{% endif %}</details>
