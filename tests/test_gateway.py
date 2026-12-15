@@ -461,15 +461,119 @@ def test_models_ui_add_test_remove_and_key_never_shown(w, up):
     a, m = w.srv.login("a@x.io"), w.srv.login("m@x.io")
     page = a.get("/o/acme/p/app/gateway")
     tok = csrf_of(page.text)
-    form = {"name": "fast", "url": u.url, "model": "real-mini", "key": SECRET, "price_in": "0.15", "price_out": "0.6", "fallbacks": "smart"}
+    cred = {"name": "openai-prod", "provider": "custom", "base_url": u.url, "key": SECRET}
+    assert a.post("/o/acme/p/app/gateway/credentials", data={**cred, "csrf": "bad"}).status_code == 403
+    assert m.post("/o/acme/p/app/gateway/credentials", data={**cred, "csrf": csrf_of(m.get("/o/acme/p/app/gateway").text)}).status_code == 403
+    assert a.post("/o/acme/p/app/gateway/credentials", data={**cred, "csrf": tok}).status_code == 303
+    cid = a.get("/o/acme/p/app/api/gateway/credentials").json()[0]["id"]
+    form = {"name": "fast", "credential_id": str(cid), "model": "real-mini", "price_in": "0.15", "price_out": "0.6", "fallbacks": "smart"}
     assert a.post("/o/acme/p/app/gateway/models", data={**form, "csrf": "bad"}).status_code == 403
     assert m.post("/o/acme/p/app/gateway/models", data={**form, "csrf": csrf_of(m.get("/o/acme/p/app/gateway").text)}).status_code == 403
     assert a.post("/o/acme/p/app/gateway/models", data={**form, "csrf": tok}).status_code == 303
     page = a.get("/o/acme/p/app/gateway")
-    assert "real-mini" in page.text and "...3456" in page.text and SECRET not in page.text and "Add a model" in page.text
-    assert "Add a model" not in m.get("/o/acme/p/app/gateway").text and SECRET not in m.get("/o/acme/p/app/gateway").text
+    assert "real-mini" in page.text and "openai-prod" in page.text and "...3456" in page.text and SECRET not in page.text and "Add model" in page.text
+    assert "Add model" not in m.get("/o/acme/p/app/gateway").text and SECRET not in m.get("/o/acme/p/app/gateway").text
     mid = a.get(API).json()[0]["id"]
     r = a.post(f"/o/acme/p/app/gateway/models/{mid}/test", data={"csrf": tok})
-    assert r.status_code == 303 and "ok" in a.get(r.headers["location"]).text and len(u.seen) == 1
+    assert r.status_code == 303 and "ok" in a.get(r.headers["location"]).text and len(u.seen) == 1 and u.seen[0][1] == f"Bearer {SECRET}"
+    assert a.post(f"/o/acme/p/app/gateway/credentials/{cid}/delete", data={"csrf": tok}).status_code == 409  # still used by a model
     assert a.post(f"/o/acme/p/app/gateway/models/{mid}/delete", data={"csrf": tok}).status_code == 303
     assert a.get(API).json() == []
+    assert a.post(f"/o/acme/p/app/gateway/credentials/{cid}/delete", data={"csrf": tok}).status_code == 303
+
+
+# -- encryption of stored provider keys ----------------------------------------------------------------------------
+from traceviewer import crypto  # noqa: E402
+
+
+def test_crypto_round_trip_randomness_and_binding():
+    m = b"master-key-1"
+    for text in ("", "sk-abc", "ключ-🔑" * 40):
+        tok = crypto.encrypt(m, text, b"p1")
+        assert tok.startswith("v1.") and (not text or text not in tok) and crypto.decrypt(m, tok, b"p1") == text
+    assert crypto.encrypt(m, "same") != crypto.encrypt(m, "same")  # a fresh nonce every time
+    tok = crypto.encrypt(m, "secret", b"project:1")
+    with pytest.raises(crypto.CryptoError):
+        crypto.decrypt(m, tok, b"project:2")  # copied to another row
+    with pytest.raises(crypto.CryptoError):
+        crypto.decrypt(b"other-master", tok, b"project:1")
+
+
+def test_crypto_detects_tampering_and_garbage():
+    m = b"master-key-1"
+    tok = crypto.encrypt(m, "secret-value")
+    head, body = tok.split(".")
+    raw = bytearray(__import__("base64").urlsafe_b64decode(body))
+    for i in (0, 20, len(raw) - 1):  # nonce, ciphertext, tag
+        bad = bytearray(raw)
+        bad[i] ^= 1
+        with pytest.raises(crypto.CryptoError):
+            crypto.decrypt(m, head + "." + __import__("base64").urlsafe_b64encode(bytes(bad)).decode())
+    for junk in ("", "v1.", "v2.AAAA", "nodot", "v1.!!!"):
+        with pytest.raises(crypto.CryptoError):
+            crypto.decrypt(m, junk)
+
+
+def test_master_key_is_generated_once_with_private_permissions(tmp_path):
+    k1 = crypto.master_key(str(tmp_path / "d" / "t.db"))
+    assert crypto.master_key(str(tmp_path / "d" / "t.db")) == k1 and len(k1) >= 32
+    assert oct((tmp_path / "d" / "secret.key").stat().st_mode & 0o777) == "0o600"
+    assert crypto.master_key(str(tmp_path / "t.db"), "from-env") == b"from-env"
+
+
+# -- credentials -----------------------------------------------------------------------------------------------
+CRED = "/o/acme/p/app/api/gateway/credentials"
+
+
+def test_credential_keys_are_encrypted_at_rest_and_never_returned(w, up):
+    u = up()
+    a, m, b = w.srv.login("a@x.io"), w.srv.login("m@x.io"), w.srv.login("b@x.io")
+    r = a.post(CRED, json={"name": "prod", "provider": "custom", "base_url": u.url, "key": SECRET})
+    assert r.status_code == 201 and SECRET not in r.text and r.json()["key_hint"] == "...3456"
+    cid = r.json()["id"]
+    assert SECRET not in a.get(CRED).text + m.get(CRED).text
+    for f in Path(w.srv.db).parent.rglob("*"):  # no file in the data folder holds the plaintext key
+        if f.is_file() and f.name != "secret.key":
+            assert SECRET.encode() not in f.read_bytes(), f
+    assert a.post("/o/acme/p/app/api/gateway/models", json={"name": "fast", "credential_id": cid, "model": "real-mini"}).status_code == 201
+    assert w.post(chat("fast")).status_code == 200 and u.seen[0][1] == f"Bearer {SECRET}"
+    assert m.post(CRED, json={"name": "x", "base_url": u.url}).status_code == 403  # members cannot add credentials
+    assert b.get(CRED).status_code == 404 and b.delete(f"{CRED}/{cid}").status_code == 404 and b.post(f"{CRED}/{cid}/key", json={"key": "k"}).status_code == 404
+    assert a.delete(f"{CRED}/{cid}").status_code == 409  # a model uses it
+
+
+def test_rotating_a_key_takes_effect_and_a_lost_master_key_is_explained(w, up, caplog):
+    u = up()
+    a = w.srv.login("a@x.io")
+    cid = a.post(CRED, json={"name": "prod", "base_url": u.url, "key": "old-key-0000000000"}).json()["id"]
+    a.post("/o/acme/p/app/api/gateway/models", json={"name": "fast", "credential_id": cid})
+    assert a.post(f"{CRED}/{cid}/key", json={"key": "new-key-1111111111"}).status_code == 200
+    w.post(chat("fast"))
+    assert u.seen[-1][1] == "Bearer new-key-1111111111" and a.get(CRED).json()[0]["key_hint"] == "...1111"
+    from traceviewer import gateway_models
+    gateway_models.configure_secret(b"a-different-master-key")  # as if secret.key was lost
+    with caplog.at_level("WARNING"):
+        w.post(chat("fast"))
+    assert u.seen[-1][1] is None and "cannot be decrypted" in caplog.text  # no key is sent rather than a wrong one
+
+
+def test_a_ciphertext_cannot_be_moved_to_another_credential(w, up):
+    u = up()
+    a = w.srv.login("a@x.io")
+    a.post(CRED, json={"name": "one", "base_url": u.url, "key": "key-one-0000000000"})
+    a.post(CRED, json={"name": "two", "base_url": u.url, "key": "key-two-1111111111"})
+    with w.srv.store.catalog() as c:
+        c.execute("UPDATE gateway_credentials SET key_enc = (SELECT key_enc FROM gateway_credentials WHERE name = 'one') WHERE name = 'two'")
+    a.post("/o/acme/p/app/api/gateway/models", json={"name": "m2", "credential_id": a.get(CRED).json()[1]["id"]})
+    w.post(chat("m2"))
+    assert u.seen[-1][1] is None  # bound to the name "one": it will not decrypt as "two"
+
+
+def test_credential_validation(w, up):
+    a = w.srv.login("a@x.io")
+    for bad in ({"name": ""}, {"name": "ok", "provider": "nope"}, {"name": "ok", "base_url": "ftp://x"}, {"name": "ok", "base_url": "http://169.254.169.254/v1"},
+                {"name": "ok", "base_url": "http://127.0.0.1:1/v1", "key": "k" * 501}):
+        assert a.post(CRED, json=bad).status_code == 422, bad
+    assert a.post(CRED, json={"name": "g", "provider": "groq", "key": "k"}).json()["base_url"] == "https://api.groq.com/openai/v1"  # preset fills the URL
+    assert a.post(CRED, json={"name": "g", "provider": "groq"}).status_code == 409
+    assert a.post("/o/acme/p/app/api/gateway/models", json={"name": "x", "credential_id": 9999}).status_code == 404

@@ -27,6 +27,7 @@ from .store import Store
 from .tenancy import Conflict
 from . import security
 from .scheduler import Scheduler
+from . import crypto, gateway_models
 from .gateway_routes import router as gateway_router
 from .sso import router as sso_router
 from .ui import router as ui_router, static as ui_static
@@ -126,6 +127,7 @@ def create_app(config: Config | None = None, store: Store | None = None,
 
     app = FastAPI(title="traceviewer", lifespan=lifespan)
     security.warn_insecure(config)
+    gateway_models.configure_secret(lambda: crypto.master_key(config.db_path, config.secret_key))
     security.install(app, config)
     app.state.ingest = ingest
     app.state.config, app.state.store, app.state.auth = config, store, auth

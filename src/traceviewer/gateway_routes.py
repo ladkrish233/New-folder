@@ -11,10 +11,11 @@ from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse, Response, StreamingResponse
 
-from . import gateway
+from . import gateway, gateway_models
 from .api import get_store, json_body
 from .auth import Scope, need, read_form, resolve_scope, ui_scope, writer_scope
 from .gateway import Gateway, GatewayError
+from .gateway_models import ModelError
 from .store import Store
 from .ui import _theme, templates
 
@@ -102,7 +103,8 @@ def gateway_page(request: Request, theme: str = "", store: Store = Depends(get_s
     return templates.TemplateResponse(request, "gateway.html", {
         "rows": _rows(store, scope), "names": sorted({d["name"] for d in cfg["models"]}), "configured": bool(cfg["models"]), "problem": problem,
         "limits": {k: cfg.get(k) for k in ("rpm", "daily_budget_usd", "cache_ttl_s", "retries")} if cfg["models"] else {},
-        "can_check": scope.role in ("owner", "admin"), "theme": _theme(theme), "models": gateway.list_models(store, scope.project_id, scope.role in ("owner", "admin")),
+        "can_check": scope.role in ("owner", "admin"), "theme": _theme(theme), "models": gateway_models.list_models(store, scope.project_id, scope.role in ("owner", "admin")),
+        "credentials": gateway_models.list_credentials(store, scope.project_id, scope.role in ("owner", "admin")), "presets": gateway_models.PRESETS,
         "api_base": f"{scope.base}/gateway/v1", "checked": request.query_params.get("checked"), "msg": (request.query_params.get("msg") or "")[:300]})
 
 
@@ -121,26 +123,26 @@ async def gateway_check(request: Request, store: Store = Depends(get_store), sco
 def _gw(fn, *a):
     try:
         return fn(*a)
-    except GatewayError as e:
+    except (GatewayError, ModelError) as e:
         raise HTTPException(e.status, str(e)) from None
 
 
 @router.get("/api/gateway/models")
 def api_models(store: Store = Depends(get_store), scope: Scope = Depends(resolve_scope)) -> list[dict]:
-    return gateway.list_models(store, scope.project_id, scope.role in ("owner", "admin"))
+    return gateway_models.list_models(store, scope.project_id, scope.role in ("owner", "admin"))
 
 
 @router.post("/api/gateway/models", status_code=201)
 async def api_add_model(request: Request, store: Store = Depends(get_store), scope: Scope = Depends(writer_scope)) -> dict:
     need(scope, "admin")
     body = await json_body(request)
-    return _gw(gateway.add_model, store, scope.project_id, body)
+    return _gw(gateway_models.add_model, store, scope.project_id, body)
 
 
 @router.delete("/api/gateway/models/{model_id}", status_code=204)
 def api_remove_model(model_id: int, store: Store = Depends(get_store), scope: Scope = Depends(writer_scope)):
     need(scope, "admin")
-    if not gateway.remove_model(store, scope.project_id, model_id):
+    if not gateway_models.remove_model(store, scope.project_id, model_id):
         raise HTTPException(404, "model not found")
 
 
@@ -162,7 +164,7 @@ def _back(scope: Scope, msg: str = ""):
 async def ui_add_model(request: Request, store: Store = Depends(get_store), scope: Scope = Depends(ui_scope)):
     form = await read_form(request)
     need(scope, "admin")
-    m = _gw(gateway.add_model, store, scope.project_id, form)
+    m = _gw(gateway_models.add_model, store, scope.project_id, form)
     return _back(scope, f"Added {m['name']}. Use Test to check the key and URL.")
 
 
@@ -170,7 +172,7 @@ async def ui_add_model(request: Request, store: Store = Depends(get_store), scop
 async def ui_remove_model(model_id: int, request: Request, store: Store = Depends(get_store), scope: Scope = Depends(ui_scope)):
     await read_form(request)
     need(scope, "admin")
-    if not gateway.remove_model(store, scope.project_id, model_id):
+    if not gateway_models.remove_model(store, scope.project_id, model_id):
         raise HTTPException(404, "model not found")
     return _back(scope, "Model removed.")
 
@@ -183,3 +185,56 @@ async def ui_test_model(model_id: int, request: Request, store: Store = Depends(
     if r is None:
         raise HTTPException(404, "model not found")
     return _back(scope, f"{r['target']}: ok, {r['latency_ms']} ms" if r["ok"] else f"{r['target']}: FAILED - {r['error']}")
+
+
+# -- credentials (admins) --------------------------------------------------------------------------------------
+@router.get("/api/gateway/credentials")
+def api_credentials(store: Store = Depends(get_store), scope: Scope = Depends(resolve_scope)) -> list[dict]:
+    return gateway_models.list_credentials(store, scope.project_id, scope.role in ("owner", "admin"))
+
+
+@router.post("/api/gateway/credentials", status_code=201)
+async def api_add_credential(request: Request, store: Store = Depends(get_store), scope: Scope = Depends(writer_scope)) -> dict:
+    need(scope, "admin")
+    return _gw(gateway_models.add_credential, store, scope.project_id, await json_body(request))
+
+
+@router.post("/api/gateway/credentials/{cid}/key")
+async def api_rotate_credential(cid: int, request: Request, store: Store = Depends(get_store), scope: Scope = Depends(writer_scope)) -> dict:
+    need(scope, "admin")
+    if not _gw(gateway_models.rotate_credential, store, scope.project_id, cid, (await json_body(request)).get("key")):
+        raise HTTPException(404, "credential not found")
+    return {"ok": True}
+
+
+@router.delete("/api/gateway/credentials/{cid}", status_code=204)
+def api_remove_credential(cid: int, store: Store = Depends(get_store), scope: Scope = Depends(writer_scope)):
+    need(scope, "admin")
+    if not _gw(gateway_models.remove_credential, store, scope.project_id, cid):
+        raise HTTPException(404, "credential not found")
+
+
+@router.post("/gateway/credentials")
+async def ui_add_credential(request: Request, store: Store = Depends(get_store), scope: Scope = Depends(ui_scope)):
+    form = await read_form(request)
+    need(scope, "admin")
+    c = _gw(gateway_models.add_credential, store, scope.project_id, form)
+    return _back(scope, f"Saved credential {c['name']} (the key is encrypted). Now add a model that uses it.")
+
+
+@router.post("/gateway/credentials/{cid}/rotate")
+async def ui_rotate_credential(cid: int, request: Request, store: Store = Depends(get_store), scope: Scope = Depends(ui_scope)):
+    form = await read_form(request)
+    need(scope, "admin")
+    if not _gw(gateway_models.rotate_credential, store, scope.project_id, cid, form.get("key")):
+        raise HTTPException(404, "credential not found")
+    return _back(scope, "Key replaced.")
+
+
+@router.post("/gateway/credentials/{cid}/delete")
+async def ui_remove_credential(cid: int, request: Request, store: Store = Depends(get_store), scope: Scope = Depends(ui_scope)):
+    await read_form(request)
+    need(scope, "admin")
+    if not _gw(gateway_models.remove_credential, store, scope.project_id, cid):
+        raise HTTPException(404, "credential not found")
+    return _back(scope, "Credential removed.")

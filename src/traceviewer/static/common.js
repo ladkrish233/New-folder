@@ -19,6 +19,11 @@
     };
   }
   document.addEventListener("change", function (e) {
+    var sel = e.target;
+    if (sel && sel.hasAttribute && sel.hasAttribute("data-presets") && sel.form) {
+      var url = sel.form.querySelector('input[name="base_url"]'), opt = sel.options[sel.selectedIndex];
+      if (url && opt) url.value = opt.getAttribute("data-url") || "";
+    }
     var t = e.target;
     if (t && t.hasAttribute && t.hasAttribute("data-autosubmit") && t.form) t.form.submit();
   });

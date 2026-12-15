@@ -285,7 +285,7 @@ def test_cleanup_max_bytes_trims_oldest_first(tmp_path):
         import time
         now = time.time_ns()  # the current month: live data, so rows are trimmed rather than the shard dropped
         store.upsert_spans(1, [make_span(trace_id=_tid(i), span_id=_sid(i), start_ns=now - (11 - i) * 1000,
-                                         content="".join(rnd.choices("abcdefghij0123456789", k=100_000))) for i in range(1, 11)])  # big enough that the fixed schema pages and the catalog WAL do not eat the budget
+                                         content="".join(rnd.choices("abcdefghij0123456789", k=400_000))) for i in range(1, 11)])  # big enough that the fixed schema pages and the catalog WAL do not eat the budget
         cap = store._total_bytes(used=True) // 2
         assert store.cleanup(max_bytes=cap) > 0
         remaining = {t.trace_id for t in store.list_traces(1)}

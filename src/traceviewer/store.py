@@ -221,13 +221,23 @@ CREATE TABLE IF NOT EXISTS gateway_health (
     checked_at INTEGER NOT NULL
 );
 CREATE INDEX IF NOT EXISTS idx_gateway_health ON gateway_health (project_id, id);
+CREATE TABLE IF NOT EXISTS gateway_credentials (
+    id INTEGER PRIMARY KEY,
+    project_id INTEGER NOT NULL,
+    name TEXT NOT NULL,
+    provider TEXT NOT NULL DEFAULT 'custom',
+    base_url TEXT NOT NULL,
+    key_enc TEXT NOT NULL DEFAULT '',
+    key_hint TEXT NOT NULL DEFAULT 'none',
+    created_at INTEGER NOT NULL,
+    UNIQUE (project_id, name)
+);
 CREATE TABLE IF NOT EXISTS gateway_models (
     id INTEGER PRIMARY KEY,
     project_id INTEGER NOT NULL,
     name TEXT NOT NULL,
-    url TEXT NOT NULL,
     model TEXT NOT NULL DEFAULT '',
-    key TEXT NOT NULL DEFAULT '',
+    credential_id INTEGER NOT NULL,
     price_in REAL,
     price_out REAL,
     fallbacks TEXT NOT NULL DEFAULT '[]',

@@ -36,6 +36,7 @@ from typing import Iterator
 from urllib.parse import urlsplit
 
 from . import alerts, netguard
+from .gateway_models import project_models
 from .models import Span
 from .normalizer import _cost, normalize_span
 from .store import Store
@@ -150,28 +151,6 @@ def _traceparent(h: str | None) -> tuple[bytes, bytes] | None:
     return None
 
 
-# -- models added from the UI/API (per project) ---------------------------------------------------------------
-NAME_OK = re.compile(r"[A-Za-z0-9._:/\-]{1,80}\Z")
-MAX_MODELS = 50
-
-
-def project_models(store: Store, project_id: int) -> list[dict]:
-    with store.catalog() as c:
-        rows = c.execute("SELECT id, name, url, model, key, price_in, price_out, fallbacks FROM gateway_models "
-                         "WHERE project_id = ? AND enabled = 1 ORDER BY id", (project_id,)).fetchall()
-    out = []
-    for r in rows:
-        d = {"id": r["id"], "name": r["name"], "url": r["url"], "key": r["key"]}
-        if r["model"]:
-            d["model"] = r["model"]
-        if r["price_in"] is not None and r["price_out"] is not None:
-            d["price"] = [r["price_in"], r["price_out"]]
-        if fb := json.loads(r["fallbacks"] or "[]"):
-            d["fallbacks"] = fb
-        out.append(d)
-    return out
-
-
 def effective_config(store: Store, project_id: int) -> dict:
     """The server-wide config plus this project's own models; a project model replaces a server one of the same name."""
     problem = None
@@ -185,71 +164,6 @@ def effective_config(store: Store, project_id: int) -> dict:
     if problem and not mine:
         raise problem
     return cfg
-
-
-def _num(v, what: str):
-    if v in (None, ""):
-        return None
-    try:
-        f = float(v)
-    except (TypeError, ValueError):
-        raise GatewayError(f"{what} must be a number", 422) from None
-    if not 0 <= f <= 1_000_000:
-        raise GatewayError(f"{what} must be between 0 and 1000000", 422)
-    return f
-
-
-def list_models(store: Store, project_id: int, admin: bool = False) -> list[dict]:
-    with store.catalog() as c:
-        rows = c.execute("SELECT id, name, url, model, key, price_in, price_out, fallbacks, enabled, created_at FROM gateway_models "
-                         "WHERE project_id = ? ORDER BY id", (project_id,)).fetchall()
-    out = []
-    for r in rows:
-        d = {"id": r["id"], "name": r["name"], "model": r["model"] or r["name"], "price_in": r["price_in"], "price_out": r["price_out"],
-             "fallbacks": json.loads(r["fallbacks"] or "[]"), "enabled": bool(r["enabled"]), "created_at": r["created_at"],
-             "key": ("..." + r["key"][-4:]) if len(r["key"]) >= 12 else ("set" if r["key"] else "none")}  # the key itself is never returned
-        d["url"] = r["url"] if admin else (urlsplit(r["url"]).hostname or "")
-        out.append(d)
-    return out
-
-
-def add_model(store: Store, project_id: int, b: dict) -> dict:
-    name, url = str(b.get("name") or "").strip(), str(b.get("url") or "").strip()
-    if not NAME_OK.match(name):
-        raise GatewayError("name: 1-80 letters, digits or . _ : / -", 422)
-    if urlsplit(url).scheme not in ("http", "https") or not urlsplit(url).hostname:
-        raise GatewayError("url must be an http(s) base URL, e.g. https://api.openai.com/v1", 422)
-    try:
-        netguard.check_url(url)
-    except netguard.Blocked as e:
-        raise GatewayError(f"url is not allowed: {e}", 422) from None
-    key = str(b.get("key") or "")
-    if len(key) > 500:
-        raise GatewayError("key is too long", 422)
-    model = str(b.get("model") or "").strip()
-    if len(model) > 200:
-        raise GatewayError("model is too long", 422)
-    pin, pout = _num(b.get("price_in"), "price_in"), _num(b.get("price_out"), "price_out")
-    if (pin is None) != (pout is None):
-        raise GatewayError("set both prices or neither", 422)
-    fb = b.get("fallbacks") or []
-    if isinstance(fb, str):
-        fb = [x for x in re.split(r"[,\s]+", fb) if x]
-    if not isinstance(fb, list) or len(fb) > 5 or not all(isinstance(x, str) and NAME_OK.match(x) for x in fb):
-        raise GatewayError("fallbacks: up to 5 model names", 422)
-    with store.catalog() as c:
-        if c.execute("SELECT COUNT(*) FROM gateway_models WHERE project_id = ?", (project_id,)).fetchone()[0] >= MAX_MODELS:
-            raise GatewayError(f"at most {MAX_MODELS} models per project", 422)
-        if c.execute("SELECT 1 FROM gateway_models WHERE project_id = ? AND name = ? AND url = ? AND model = ?", (project_id, name, url, model)).fetchone():
-            raise GatewayError("that model is already added", 409)
-        mid = c.execute("INSERT INTO gateway_models (project_id, name, url, model, key, price_in, price_out, fallbacks, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
-                        (project_id, name, url, model, key, pin, pout, json.dumps(fb), int(time.time()))).lastrowid
-    return next(m for m in list_models(store, project_id, True) if m["id"] == mid)
-
-
-def remove_model(store: Store, project_id: int, model_id: int) -> bool:
-    with store.catalog() as c:
-        return c.execute("DELETE FROM gateway_models WHERE id = ? AND project_id = ?", (model_id, project_id)).rowcount > 0
 
 
 def probe_model(store: Store, project_id: int, model_id: int) -> dict | None:
