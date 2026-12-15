@@ -46,8 +46,9 @@ without a volume is not suitable (the disk would be lost).
 ## Backups
 
 The data is `/data/traces.db` (accounts, settings) plus `/data/spans/<project>/<month>.db`. Copy the whole
-`/data` volume while the viewer is stopped, or continuously replicate it with Litestream. A running
-copy is safe per file with `sqlite3 <file> ".backup <dest>"`. Test a restore before you rely on it.
+`/data` volume while the viewer is stopped, or snapshot the disk. A running copy is safe per file with
+`sqlite3 <file> ".backup <dest>"`. Continuous replication with Litestream works per database file; we have not
+tested it against the shard layout. Test a restore before you rely on it.
 
 ## Upgrades
 
