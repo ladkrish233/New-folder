@@ -10,14 +10,30 @@ results, tokens and cost.
 
 - **Simple to attach**: three lines of code, no account, no token, no project.
 - **Framework-agnostic**: anything that emits OpenTelemetry GenAI spans works
-  (Pydantic AI, LangChain / LangGraph, OpenAI, plain `opentelemetry-sdk`, …).
+  (Pydantic AI, LangChain / LangGraph, OpenAI, plain `opentelemetry-sdk`, ...).
   See [Framework support](#framework-support) for what is actually tested.
 - **Agent-only by default**: HTTP, MCP and other plumbing spans are hidden.
-  One Filter option shows everything.
-- **Light**: one background process (~45 MiB RAM idle), one SQLite file.
+  One toggle shows everything.
+- **Light**: one background process (~55 MiB RAM idle), SQLite files, no Postgres, Redis or ClickHouse.
 - **Traces only**: text, timings and attributes. **Audio is never recorded.**
 
-> **Status:** v0.2. One package, no Docker needed: `pip install openlogfire` includes the
+## What is in it
+
+A Logfire-style UI (sidebar, Ctrl+K search, collapsible menu) plus the pieces teams usually bolt on:
+
+| Area | What you get |
+|---|---|
+| **Explore** | Live view with SQL filtering (`model = 'gpt-4o' and tokens_in > 100`), agent-run chat view, **Agents** overview, **SQL Workbench** (read-only SQL over spans and traces), dashboards, users and sessions |
+| **LLM gateway** | One OpenAI-compatible endpoint for any provider: encrypted provider keys, model aliases, load balancing, retries, fallbacks, daily/weekly/total budgets, rate limit, cache, streaming, a daily health check that notifies Slack, Teams, email or your admins. See [docs/gateway.md](docs/gateway.md) |
+| **AI inference** | **LLMs and providers** usage breakdown, **Playground** (system prompt, tools, structured output) |
+| **AI evaluations** | Datasets (import CSV/JSON/JSONL), **Experiments** (run a dataset through a model, grade, compare), LLM-as-judge evals, scores and feedback, prompt management |
+| **Reliability** | Metric alerts and **SQL alerts**, notification channels (webhook, Slack, Teams, email) |
+| **Organizations** | Organizations, projects, write/read tokens, roles, OIDC single sign-on, audit log. See [docs/security.md](docs/security.md) |
+
+Deploy with one container and a volume: [docs/deploy.md](docs/deploy.md). It is a lightweight alternative to Langfuse or Logfire, not a copy of them:
+it has no metrics, logs or infrastructure monitoring, and its gateway speaks OpenAI-compatible APIs only.
+
+> **Status:** v0.3 (unreleased on PyPI: 0.2.1 is the latest published). One package, no Docker needed: `pip install openlogfire` includes the
 > viewer and the client. Docker is optional, for a shared viewer.
 
 ## Quickstart
