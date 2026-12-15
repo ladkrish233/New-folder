@@ -5,7 +5,7 @@
 {% if secret %}<div class="reveal" role="status"><b>Signing secret. Copy it now, it is not shown again.</b><div class="code"><pre id="code-secret">{{ secret }}</pre><button type="button" class="copy" data-copy-target="code-secret">Copy</button></div>
 <p class="muted small">Each delivery carries <code>X-OpenLogfire-Timestamp</code> and <code>X-OpenLogfire-Signature: sha256=HMAC(secret, "&lt;timestamp&gt;.&lt;body&gt;")</code>.</p></div>{% endif %}
 <table class="grid"><thead><tr><th>Rule</th><th>Condition</th><th class="r">Window</th><th class="r">Cooldown</th><th>Last fired</th><th></th></tr></thead><tbody>
-{% for r in rules %}<tr><td>{{ r.name }}</td><td class="mono">{{ r.metric }} {{ r.op }} {{ r.threshold }}</td><td class="r">{{ r.window_s // 3600 }}h</td><td class="r">{{ r.cooldown_s // 3600 }}h</td>
+{% for r in rules %}<tr><td>{{ r.name }}</td><td class="mono">{% if r.metric == 'sql' %}<a href="{{ base }}/sql?q={{ r.sql|urlencode }}{{ ('&token=' ~ scope.token) if scope.token else '' }}" title="Open in the SQL Workbench">SQL: returns rows</a><br><span class="muted small">{{ r.sql|replace("\n", " ")|truncate(70) }}</span>{% if r.last_error %}<br><span class="err small">{{ r.last_error }}</span>{% endif %}{% else %}{{ r.metric }} {{ r.op }} {{ r.threshold }}{% endif %}</td><td class="r">{% if r.metric == 'sql' %}every {{ r.interval_s // 60 }} min, {{ r.sql_window }}{% else %}{{ r.window_s // 3600 }}h{% endif %}</td><td class="r">{{ r.cooldown_s // 3600 }}h</td>
 <td>{% if r.last_fired_at %}{{ (r.last_fired_at * 1000000000)|when }} ({{ '%.4g'|format(r.last_value) }}){% else %}never{% endif %}</td>
 <td class="r">{% if can_admin %}<form method="post" action="{{ base }}/alerts/{{ r.id }}/delete{{ tq }}" class="inline" data-confirm="Delete rule {{ r.name }}?"><input type="hidden" name="csrf" value="{{ csrf }}"><button class="danger" type="submit">Delete</button></form>{% endif %}</td></tr>
 {% else %}<tr><td colspan="6" class="muted">No rules yet.</td></tr>{% endfor %}</tbody></table>
@@ -17,7 +17,15 @@
 <label>Threshold<input name="threshold" required size="8"></label><label>Window (hours)<input name="window_h" value="1" size="4"></label><label>Cooldown (hours)<input name="cooldown_h" value="1" size="4"></label>
 <button class="primary" type="submit">Create rule</button></form>{% endif %}
 
-<h2>Notification channels</h2>
+{% if can_admin %}<h2>New SQL alert</h2>
+<form method="post" action="{{ base }}/alerts{{ tq }}" class="card pad fgrid"><input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="type" value="sql">
+<label>Name<input name="name" required maxlength="100" placeholder="slow agent runs"></label>
+<label>Look back<select name="sql_window">{% for w in ('1h', '6h', '24h', '7d') %}<option value="{{ w }}">Last {{ w }}</option>{% endfor %}</select></label>
+<label>Run every (minutes)<input name="interval_min" value="5" inputmode="numeric"></label><label>Cooldown (hours)<input name="cooldown_h" value="1" inputmode="decimal"></label>
+<label class="wide">Query (fires when it returns at least one row)<textarea name="sql" rows="4" required spellcheck="false" class="pgbox" placeholder="SELECT span_name, duration_ms FROM records WHERE duration_ms > 5000"></textarea></label>
+<p class="muted small wide">Use the <a href="{{ base }}/sql{{ tq }}">SQL Workbench</a> to try a query first. The tables are <code>records</code> (spans) and <code>traces</code>. The first rows are included in the notification.</p>
+<div class="factions"><button class="primary" type="submit">Create SQL alert</button></div></form>
+{% endif %}<h2>Notification channels</h2>
 <table class="grid"><thead><tr><th>Name</th><th>Type</th><th>Target</th><th></th></tr></thead><tbody>
 {% for h in hooks %}<tr><td>{{ h.name }}</td><td>{{ kinds.get(h.kind, h.kind) }}</td><td class="mono">{{ h.url or "all owners and admins" }}</td><td class="r">{% if can_admin %}
 <form method="post" action="{{ base }}/webhooks/{{ h.id }}/test{{ tq }}" class="inline"><input type="hidden" name="csrf" value="{{ csrf }}"><button type="submit">Send test</button></form>

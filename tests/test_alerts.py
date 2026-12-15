@@ -225,3 +225,73 @@ def test_ui_pages_secret_once_test_button_and_csrf(srv, hook_url):
     m = srv.login("m@x.io")
     assert m.post(base + "/alerts", data={"csrf": csrf_of(m.get(base + "/alerts").text), "name": "x", "metric": "cost", "threshold": "1"}).status_code == 403
     assert srv.login("b@x.io").get(base + "/alerts").status_code == 404
+
+
+# -- SQL alerts --------------------------------------------------------------------------------------------------------
+def _spans(store, pid, names):
+    import time as _t
+    from traceviewer.models import Span
+    now = _t.time_ns()
+    store.upsert_spans(pid, [Span(trace_id=(i + 1).to_bytes(16, "big"), span_id=(i + 1).to_bytes(8, "big"), name=n, kind=1, start_ns=now - 10**6, end_ns=now, status=0,
+                                  service_name="svc", attributes="{}", resource="{}", received_at=1, semantic_kind="other", error=False) for i, n in enumerate(names)])
+
+
+def sql_rule(**kw):
+    return {"name": "boom", "sql": "SELECT span_name FROM records WHERE span_name = 'boom'", "sql_window": "1h", "interval_min": 5, "cooldown_s": 3600, **kw}
+
+
+def test_sql_rule_validation(store):
+    r = alerts.create_rule(store, 1, sql_rule())
+    assert r["metric"] == "sql" and r["interval_s"] == 300 and r["sql_window"] == "1h"
+    for bad, msg in ((sql_rule(sql="DROP TABLE s0.spans"), "does not run"), (sql_rule(sql="SELECT nope FROM records"), "does not run"), (sql_rule(sql_window="all"), "sql_window"),
+                     (sql_rule(sql_window="1y"), "sql_window"), (sql_rule(interval_min=0), "interval_min"), (sql_rule(interval_min="x"), "interval_min"),
+                     (sql_rule(interval_min=5000), "interval_min"), (sql_rule(name=""), "name"), (sql_rule(cooldown_s=-1), "cooldown_s")):
+        with pytest.raises(alerts.AlertError, match=msg):
+            alerts.create_rule(store, 1, bad)
+
+
+def test_sql_rule_fires_on_rows_respects_interval_and_cooldown(store, hook_url):
+    alerts.create_webhook(store, 1, "h", hook_url)
+    rule = alerts.create_rule(store, 1, sql_rule(cooldown_s=1800))
+    t0 = time.time()
+    assert alerts.evaluate(store, t0) == []  # nothing matches yet
+    _spans(store, 1, ["ok", "boom", "boom"])
+    assert alerts.evaluate(store, t0 + 60) == []  # not due: it ran a minute ago and the interval is five
+    assert alerts.evaluate(store, t0 + 301) == [rule["id"]]
+    alerts.process_deliveries(store, t0 + 302)
+    body = json.loads(Receiver.got[-1][1])
+    assert body["event"] == "alert.fired" and "returned 2 rows" in body["text"] and body["rows"] == [{"span_name": "boom"}, {"span_name": "boom"}] and body["rule"]["metric"] == "sql"
+    assert alerts.evaluate(store, t0 + 700) == []  # matches again but the cooldown (30 min) has not passed
+    assert alerts.evaluate(store, t0 + 301 + 1801) == [rule["id"]]
+    assert alerts.list_rules(store, 1)[0]["last_value"] == 2.0
+
+
+def test_sql_rule_that_stops_running_records_the_error_and_does_not_fire(store, monkeypatch):
+    rule = alerts.create_rule(store, 1, sql_rule())
+    from traceviewer import sqlquery
+
+    def broken(*a, **k):
+        raise sqlquery.QueryError("no such table: records")
+
+    monkeypatch.setattr(sqlquery, "run", broken)
+    assert alerts.evaluate(store, time.time() + 400) == []
+    assert "no such table" in alerts.list_rules(store, 1)[0]["last_error"] and rule["id"]
+
+
+def test_sql_rules_api_form_and_isolation(srv, hook_url):
+    a, b, m = srv.login("a@x.io"), srv.login("b@x.io"), srv.login("m@x.io")
+    base = "/o/acme/p/app"
+    assert J(m, "POST", base + "/api/alerts", sql_rule()).status_code == 403
+    r = J(a, "POST", base + "/api/alerts", sql_rule())
+    assert r.status_code == 201 and r.json()["metric"] == "sql"
+    assert J(a, "POST", base + "/api/alerts", sql_rule(sql="DROP TABLE x")).status_code == 422
+    rid = r.json()["id"]
+    assert b.delete(f"/o/beta/p/app/api/alerts/{rid}").status_code == 404
+    page = a.get(base + "/alerts")
+    assert "New SQL alert" in page.text and "SQL: returns rows" in page.text and "/sql?q=" in page.text and "every 5 min" in page.text
+    tok = csrf_of(page.text)
+    form = {"csrf": tok, "type": "sql", "name": "from form", "sql": "SELECT span_name FROM records", "sql_window": "6h", "interval_min": "10", "cooldown_h": "2"}
+    assert a.post(base + "/alerts", data=form).status_code == 303
+    assert a.post(base + "/alerts", data={**form, "sql": "DELETE FROM s0.spans"}).status_code == 422
+    assert a.post(base + "/alerts", data={**form, "csrf": "bad"}).status_code == 403
+    assert "from form" in a.get(base + "/alerts").text and "every 10 min, 6h" in a.get(base + "/alerts").text

@@ -92,3 +92,11 @@ shape, unverified here).
 **Health check interval.** On the Gateway page an admin sets how often the models are checked (hours, 0 = off; default 24 or
 `OPENLOGFIRE_GATEWAY_HEALTH_HOURS`). Failures and recoveries go to the project's channels.
 
+
+## SQL alerts
+
+Like Logfire's alerts: a rule can be a **SQL query** that runs on a schedule and fires when it returns **at least one row**. On the Alerts page choose
+*New SQL alert*: a name, a look-back window (1h, 6h, 24h, 7d), how often to run (1 to 1440 minutes), a cooldown, and the query over the `records` and
+`traces` tables (see the SQL Workbench for the columns). The query is run once when you create the rule, so a typo is reported immediately; a rule whose query
+later fails shows the error and does not fire. The notification carries the first five rows (`rows`) and the query. API: `POST /api/alerts` with
+`{"name", "sql", "sql_window", "interval_min", "cooldown_s"}`. Same channels, cooldown and delivery log as the metric rules.

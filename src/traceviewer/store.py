@@ -205,7 +205,12 @@ CREATE TABLE IF NOT EXISTS alert_rules (
     enabled INTEGER NOT NULL DEFAULT 1,
     last_fired_at INTEGER,
     last_value REAL,
-    created_at INTEGER NOT NULL
+    created_at INTEGER NOT NULL,
+    sql TEXT,
+    sql_window TEXT NOT NULL DEFAULT '1h',
+    interval_s INTEGER NOT NULL DEFAULT 300,
+    last_run_at INTEGER,
+    last_error TEXT
 );
 CREATE TABLE IF NOT EXISTS webhook_deliveries (
     id INTEGER PRIMARY KEY,
@@ -481,6 +486,13 @@ class Store:
     def _ensure_columns(self) -> None:
         """Columns added after a catalog was first created (CREATE TABLE IF NOT EXISTS does not add them)."""
         with self._reg_lock:
+            have = {r[1] for r in self._reg.execute("PRAGMA table_info(alert_rules)")}
+            for col, ddl in (("sql", "TEXT"), ("sql_window", "TEXT NOT NULL DEFAULT '1h'"), ("interval_s", "INTEGER NOT NULL DEFAULT 300"), ("last_run_at", "INTEGER"), ("last_error", "TEXT")):
+                if col not in have:
+                    try:
+                        self._reg.execute(f"ALTER TABLE alert_rules ADD COLUMN {col} {ddl}")
+                    except sqlite3.OperationalError:  # another opener added it first
+                        pass
             if "kind" not in {r[1] for r in self._reg.execute("PRAGMA table_info(webhooks)")}:
                 try:
                     self._reg.execute("ALTER TABLE webhooks ADD COLUMN kind TEXT NOT NULL DEFAULT 'webhook'")

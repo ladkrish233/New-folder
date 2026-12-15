@@ -216,6 +216,10 @@ def _num(d: dict, k: str, default: str, what: str) -> float:
 async def create_rule_form(request: Request, store: Store = Depends(get_store), scope: Scope = Depends(ui_scope)):
     need(scope, "admin")
     d = await read_form(request)
+    if d.get("type") == "sql":
+        _try(alerts.create_rule, store, scope.project_id, {"name": d.get("name"), "sql": d.get("sql"), "sql_window": d.get("sql_window") or "1h",
+                                                          "interval_min": d.get("interval_min") or 5, "cooldown_s": int(_num(d, "cooldown_h", "1", "cooldown") * 3600)})
+        return _go(scope, "/alerts")
     _try(alerts.create_rule, store, scope.project_id, {
         "name": d.get("name"), "metric": d.get("metric"), "op": d.get("op", ">"), "threshold": _num(d, "threshold", "", "threshold"),
         "window_s": int(_num(d, "window_h", "1", "window") * 3600), "cooldown_s": int(_num(d, "cooldown_h", "1", "cooldown") * 3600)})

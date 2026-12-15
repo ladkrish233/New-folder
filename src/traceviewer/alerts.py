@@ -18,7 +18,7 @@ import math
 import secrets
 import time
 
-from . import mailer, netguard, rollup
+from . import mailer, netguard, rollup, sqlquery
 from .store import Store
 
 METRICS = {"error_rate": "share of spans that failed (0-1)", "p95_latency_ms": "p95 of root-span latency in ms (histogram bucket edge)",
@@ -90,7 +90,35 @@ def delete_webhook(store: Store, project_id: int, hook_id: int) -> bool:
 
 
 # -- rules ------------------------------------------------------------------------------------------------
+def _create_sql_rule(store: Store, project_id: int, b: dict) -> dict:
+    """A rule that fires when its SELECT returns at least one row. The query is run once now, so a mistake is reported here."""
+    name, sql = b.get("name"), b.get("sql")
+    if not isinstance(name, str) or not name.strip() or len(name.strip()) > 100:
+        raise AlertError("name must be 1-100 characters")
+    if not isinstance(sql, str) or not sql.strip():
+        raise AlertError("sql is required")
+    window = b.get("sql_window", "1h")
+    if window not in sqlquery.WINDOWS or window == "all":
+        raise AlertError("sql_window must be one of " + ", ".join(w for w in sqlquery.WINDOWS if w != "all"))
+    try:
+        minutes = float(b.get("interval_min", 5))
+    except (TypeError, ValueError):
+        raise AlertError("interval_min must be a number") from None
+    interval = _int(int(minutes * 60), 60, 86400, "interval_min (1 to 1440 minutes)")
+    cooldown = _int(b.get("cooldown_s", 3600), 0, MAX_COOLDOWN_S, "cooldown_s")
+    try:
+        sqlquery.run(store, project_id, sql, window, 1, internal=True)
+    except sqlquery.QueryError as e:
+        raise AlertError(f"the query does not run: {e}") from None
+    with store.catalog() as c:
+        rid = c.execute("INSERT INTO alert_rules (project_id, name, metric, op, threshold, window_s, cooldown_s, created_at, sql, sql_window, interval_s) "
+                        "VALUES (?, ?, 'sql', '>', 0, 3600, ?, ?, ?, ?, ?)", (project_id, name.strip(), cooldown, int(time.time()), sql.strip(), window, interval)).lastrowid
+    return _rule(store, project_id, rid)
+
+
 def create_rule(store: Store, project_id: int, b: dict) -> dict:
+    if b.get("sql") not in (None, ""):
+        return _create_sql_rule(store, project_id, b)
     name, metric, op, thr = b.get("name"), b.get("metric"), b.get("op", ">"), b.get("threshold")
     if not isinstance(name, str) or not name.strip() or len(name.strip()) > 100:
         raise AlertError("name must be 1-100 characters")
@@ -167,6 +195,10 @@ def evaluate(store: Store, now: float | None = None) -> list[int]:
         rules = [dict(r) for r in c.execute("SELECT * FROM alert_rules WHERE enabled = 1")]
     fired = []
     for r in rules:
+        if r["metric"] == "sql":
+            if _run_sql_rule(store, r, now):
+                fired.append(r["id"])
+            continue
         v = metric_value(store, r["project_id"], r["metric"], r["window_s"], now)
         if v is None or not (v > r["threshold"] if r["op"] == ">" else v < r["threshold"]):
             continue
@@ -182,6 +214,30 @@ def evaluate(store: Store, now: float | None = None) -> list[int]:
             "rule": {k: r[k] for k in ("id", "name", "metric", "op", "threshold", "window_s")}, "project": {"org": org, "slug": proj}}, int(now))
         fired.append(r["id"])
     return fired
+
+
+def _run_sql_rule(store: Store, r: dict, now: float) -> bool:
+    """Run a SQL rule if it is due; fire (queue the notifications) when it returns rows and the cooldown has passed."""
+    if r["last_run_at"] is not None and now - r["last_run_at"] < r["interval_s"]:
+        return False
+    try:
+        res = sqlquery.run(store, r["project_id"], r["sql"], r["sql_window"], 20, internal=True)
+        err = None
+    except sqlquery.QueryError as e:
+        res, err = None, str(e)[:300]
+    n = len(res["rows"]) if res else 0
+    with store.catalog() as c:
+        c.execute("UPDATE alert_rules SET last_run_at = ?, last_error = ? WHERE id = ?", (int(now), err, r["id"]))
+    if not n or (r["last_fired_at"] is not None and now - r["last_fired_at"] < r["cooldown_s"]):
+        return False
+    with store.catalog() as c:
+        c.execute("UPDATE alert_rules SET last_fired_at = ?, last_value = ? WHERE id = ?", (int(now), float(n), r["id"]))
+    org, proj = _where(store, r["project_id"])
+    preview = [dict(zip(res["columns"], row)) for row in res["rows"][:5]]
+    text = f"[openlogfire] Alert '{r['name']}' fired in {org}/{proj}: the query returned {n}{'+' if res['truncated'] else ''} row{'' if n == 1 else 's'}"
+    _enqueue(store, r["project_id"], r["id"], "alert.fired", {"event": "alert.fired", "text": text, "fired_at": int(now), "value": n, "rows": preview,
+             "rule": {"id": r["id"], "name": r["name"], "metric": "sql", "sql": r["sql"], "window": r["sql_window"]}, "project": {"org": org, "slug": proj}}, int(now))
+    return True
 
 
 # -- delivery ---------------------------------------------------------------------------------------------
