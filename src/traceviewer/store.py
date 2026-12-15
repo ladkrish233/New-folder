@@ -181,6 +181,14 @@ CREATE TABLE IF NOT EXISTS webhooks (
     enabled INTEGER NOT NULL DEFAULT 1,
     created_at INTEGER NOT NULL
 );
+CREATE TABLE IF NOT EXISTS gateway_limits (
+    project_id INTEGER PRIMARY KEY,
+    rpm REAL,
+    daily_budget_usd REAL,
+    weekly_budget_usd REAL,
+    total_budget_usd REAL,
+    cache_ttl_s REAL
+);
 CREATE TABLE IF NOT EXISTS gateway_settings (
     project_id INTEGER PRIMARY KEY,
     health_hours REAL NOT NULL

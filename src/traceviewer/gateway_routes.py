@@ -95,7 +95,7 @@ def _when(ts) -> str:
 templates.env.filters["utc"] = _when
 
 
-TABS = {"overview": "", "providers": "/providers", "models": "/models", "health": "/health"}
+TABS = {"overview": "", "providers": "/providers", "models": "/models", "limits": "/limits", "health": "/health"}
 
 
 def _page(request: Request, theme: str, store: Store, scope: Scope, tab: str):
@@ -116,7 +116,8 @@ def _page(request: Request, theme: str, store: Store, scope: Scope, tab: str):
         "tab": tab, "gw_tab": tab, "rows": rows, "names": sorted({d["name"] for d in cfg["models"]}), "configured": bool(cfg["models"]), "problem": problem, "stats": stats,
         "limits": {k: cfg.get(k) for k in ("rpm", "daily_budget_usd", "cache_ttl_s", "retries")} if cfg["models"] else {},
         "can_check": admin, "theme": _theme(theme), "models": models, "credentials": creds, "presets": gateway_models.PRESETS,
-        "hours": gateway.health_hours(store, scope.project_id), "api_base": f"{scope.base}/gateway/v1", "checked": request.query_params.get("checked"),
+        "hours": gateway.health_hours(store, scope.project_id), "mine": gateway.project_limits(store, scope.project_id), "use": gateway.usage(store, scope.project_id),
+        "eff": {k: cfg.get(k) for k in gateway.LIMIT_KEYS} if cfg["models"] else {k: 0 for k in gateway.LIMIT_KEYS}, "api_base": f"{scope.base}/gateway/v1", "checked": request.query_params.get("checked"),
         "msg": (request.query_params.get("msg") or "")[:300]})
 
 
@@ -133,6 +134,11 @@ def gateway_providers(request: Request, theme: str = "", store: Store = Depends(
 @router.get("/gateway/models", response_class=HTMLResponse)
 def gateway_models_page(request: Request, theme: str = "", store: Store = Depends(get_store), scope: Scope = Depends(ui_scope)):
     return _page(request, theme, store, scope, "models")
+
+
+@router.get("/gateway/limits", response_class=HTMLResponse)
+def gateway_limits_page(request: Request, theme: str = "", store: Store = Depends(get_store), scope: Scope = Depends(ui_scope)):
+    return _page(request, theme, store, scope, "limits")
 
 
 @router.get("/gateway/health", response_class=HTMLResponse)
@@ -290,3 +296,27 @@ async def ui_settings(request: Request, store: Store = Depends(get_store), scope
     need(scope, "admin")
     h = _gw(gateway.set_health_hours, store, scope.project_id, form.get("health_hours"))
     return _back(scope, "Automatic health checks are off." if h == 0 else f"The health check will run every {h:g} hours.", "health")
+
+
+# -- limits (admins) -------------------------------------------------------------------------------------------
+@router.get("/api/gateway/limits")
+def api_limits(store: Store = Depends(get_store), scope: Scope = Depends(resolve_scope)) -> dict:
+    try:
+        eff = {k: gateway.effective_config(store, scope.project_id).get(k) for k in gateway.LIMIT_KEYS}
+    except GatewayError:
+        eff = {k: None for k in gateway.LIMIT_KEYS}
+    return {"limits": gateway.project_limits(store, scope.project_id), "effective": eff, "usage": gateway.usage(store, scope.project_id)}
+
+
+@router.post("/api/gateway/limits")
+async def api_set_limits(request: Request, store: Store = Depends(get_store), scope: Scope = Depends(writer_scope)) -> dict:
+    need(scope, "admin")
+    return {"limits": _gw(gateway.set_limits, store, scope.project_id, await json_body(request))}
+
+
+@router.post("/gateway/limits")
+async def ui_set_limits(request: Request, store: Store = Depends(get_store), scope: Scope = Depends(ui_scope)):
+    form = await read_form(request)
+    need(scope, "admin")
+    _gw(gateway.set_limits, store, scope.project_id, form)
+    return _back(scope, "Limits saved.", "limits")

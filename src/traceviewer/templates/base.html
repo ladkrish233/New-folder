@@ -40,7 +40,7 @@
 {% if not scope.token %}<a class="more" href="/o/{{ org.org_slug }}/settings/projects">Manage projects</a>{% endif %}</div></details>
 {% if gw_tab is defined %}<a class="nl back" href="{{ b }}/{{ tq }}" title="Main menu"><svg class="ic" aria-hidden="true"><use href="#i-back"/></svg><span class="t">Main menu</span></a>
 <nav class="navs" aria-label="Gateway"><div class="ngroup2"><span class="t">Gateway</span></div>
-{{ nav(b ~ '/gateway' ~ tq, 'Overview', 'gateway', gw_tab == 'overview') }}{{ nav(b ~ '/gateway/providers' ~ tq, 'Providers', 'key', gw_tab == 'providers') }}{{ nav(b ~ '/gateway/models' ~ tq, 'Models', 'llms', gw_tab == 'models') }}{{ nav(b ~ '/gateway/health' ~ tq, 'Health', 'evals', gw_tab == 'health') }}</nav>
+{{ nav(b ~ '/gateway' ~ tq, 'Overview', 'gateway', gw_tab == 'overview') }}{{ nav(b ~ '/gateway/providers' ~ tq, 'Providers', 'key', gw_tab == 'providers') }}{{ nav(b ~ '/gateway/models' ~ tq, 'Models', 'llms', gw_tab == 'models') }}{{ nav(b ~ '/gateway/limits' ~ tq, 'Limits', 'dashboard', gw_tab == 'limits') }}{{ nav(b ~ '/gateway/health' ~ tq, 'Health', 'evals', gw_tab == 'health') }}</nav>
 {% else %}<nav class="navs" aria-label="Main">
 {{ nav(b ~ '/' ~ tq, 'Live', 'traces', path == b ~ '/' or path == b or path.startswith(b ~ '/traces') or path.startswith(b ~ '/sessions')) }}{{ nav(b ~ '/agents' ~ tq, 'Agents', 'agents', path.startswith(b ~ '/agents')) }}
 <details class="ngrp" open><summary class="ngroup"><span class="t">Explore</span><svg class="ic chv" aria-hidden="true"><use href="#i-chev"/></svg></summary>

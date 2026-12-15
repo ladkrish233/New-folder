@@ -72,6 +72,13 @@ is skipped for `cooldown_s`; other 4xx answers are returned to the caller as the
 In Docker, mount the file (see the commented volume in `docker-compose.yml`) and set `OPENLOGFIRE_GATEWAY_CONFIG=/config/gateway.json`;
 put provider keys in environment variables referenced by `key_env`.
 
+## Limits (per project, in the UI)
+
+The **Limits** tab of the Gateway area sets, per project: daily, weekly and total budgets (USD), requests per minute, and the cache lifetime. A blank
+field inherits the server setting (`OPENLOGFIRE_GATEWAY_*` or the config file); `0` means no limit. It shows spend today, over 7 days and all time with a
+meter against each cap. When a budget is used up the gateway answers `429` with `Retry-After`. Only calls with a known price count towards a budget (set
+prices on the Models tab). API: `GET/POST /api/gateway/limits`. Rate limits and the cache are per server process.
+
 ## Health check and notifications
 
 Once a day (`OPENLOGFIRE_GATEWAY_HEALTH_HOURS`, default 24, `0` = off) the server sends a one-token request to every deployment

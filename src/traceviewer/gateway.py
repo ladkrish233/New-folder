@@ -44,7 +44,8 @@ from .store import Store
 logger = logging.getLogger(__name__)
 RETRYABLE = {408, 429, 500, 502, 503, 504}
 MAX_BODY, MAX_REPLY, MAX_TEXT, CACHE_MAX = 4_000_000, 16_000_000, 200_000, 256
-DEFAULTS = {"retries": 1, "cooldown_s": 60, "cache_ttl_s": 0, "rpm": 0, "daily_budget_usd": 0}
+DEFAULTS = {"retries": 1, "cooldown_s": 60, "cache_ttl_s": 0, "rpm": 0, "daily_budget_usd": 0, "weekly_budget_usd": 0, "total_budget_usd": 0}
+LIMIT_KEYS = ("rpm", "daily_budget_usd", "weekly_budget_usd", "total_budget_usd", "cache_ttl_s")
 OPS = {"chat/completions": "chat", "embeddings": "embeddings"}
 
 
@@ -163,7 +164,45 @@ def effective_config(store: Store, project_id: int) -> dict:
     cfg["models"] = mine + [d for d in cfg["models"] if d["name"] not in names]
     if problem and not mine:
         raise problem
+    cfg.update(project_limits(store, project_id))
     return cfg
+
+
+def project_limits(store: Store, project_id: int) -> dict:
+    """This project's own limits (only the ones it set); the rest come from the server settings."""
+    with store.catalog() as c:
+        r = c.execute(f"SELECT {', '.join(LIMIT_KEYS)} FROM gateway_limits WHERE project_id = ?", (project_id,)).fetchone()
+    return {k: r[k] for k in LIMIT_KEYS if r is not None and r[k] is not None}
+
+
+def set_limits(store: Store, project_id: int, body: dict) -> dict:
+    """Blank/None = inherit the server setting; 0 = no limit; otherwise a positive number."""
+    vals = {}
+    for k in LIMIT_KEYS:
+        v = body.get(k)
+        if v in (None, ""):
+            vals[k] = None
+            continue
+        try:
+            f = float(v)
+        except (TypeError, ValueError):
+            raise GatewayError(f"{k} must be a number", 422) from None
+        if not 0 <= f <= 1_000_000_000:
+            raise GatewayError(f"{k} must be 0 (no limit) or a positive number", 422)
+        vals[k] = f
+    with store.catalog() as c:
+        c.execute(f"INSERT INTO gateway_limits (project_id, {', '.join(LIMIT_KEYS)}) VALUES (?, {', '.join('?' * len(LIMIT_KEYS))}) "
+                  f"ON CONFLICT (project_id) DO UPDATE SET {', '.join(f'{k} = excluded.{k}' for k in LIMIT_KEYS)}", (project_id, *[vals[k] for k in LIMIT_KEYS]))
+    return project_limits(store, project_id)
+
+
+def usage(store: Store, project_id: int, now: float | None = None) -> dict:
+    """What the project has spent: today, the last 7 days, and all time (USD), plus call counts."""
+    now = now if now is not None else time.time()
+    with store.catalog() as c:
+        row = lambda lo: c.execute("SELECT COALESCE(SUM(usd), 0), COALESCE(SUM(calls), 0) FROM gateway_spend WHERE project_id = ?" + (" AND day >= ?" if lo else ""), (project_id, lo) if lo else (project_id,)).fetchone()  # noqa: E731
+        d, w, t = row(_day(now)), row(_day(now - 6 * 86400)), row(None)
+    return {"today": d[0], "week": w[0], "total": t[0], "calls_today": d[1], "calls_week": w[1], "calls_total": t[1]}
 
 
 def probe_model(store: Store, project_id: int, model_id: int) -> dict | None:
@@ -246,8 +285,10 @@ class Gateway:
                 if len(q) >= cfg["rpm"]:
                     raise GatewayError("rate limit exceeded for this project", 429, int(q[0] + 60 - now) + 1)
                 q.append(now)
-        if cfg["daily_budget_usd"] and self._spent(project_id, now) >= cfg["daily_budget_usd"]:
-            raise GatewayError("daily budget for this project is used up", 429, 3600)
+        for key, label in (("daily_budget_usd", "daily"), ("weekly_budget_usd", "weekly"), ("total_budget_usd", "total")):
+            cap = cfg.get(key)
+            if cap and usage(self.store, project_id, now)[{"daily": "today", "weekly": "week", "total": "total"}[label]] >= cap:
+                raise GatewayError(f"the {label} budget for this project is used up", 429, 3600)
 
     def _spent(self, project_id: int, now: float) -> float:
         with self.store.catalog() as c:

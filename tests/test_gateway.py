@@ -634,3 +634,66 @@ def test_gateway_tabs_overview_states_and_sidebar_menu(w, up):
     assert "Calls today" in ov and "Spend today" in ov and "Connect" in ov and "Gateway is not set up yet" not in ov and ">1</b>" in ov
     assert "<option value=\"" + str(cid) + "\">prod</option>" in a.get(f"{base}/models").text
     assert w.srv.client().get(base).status_code in (303, 401) and w.srv.login("b@x.io").get(base).status_code == 404
+
+
+# -- limits editable per project ---------------------------------------------------------------------------------------
+LIM = "/o/acme/p/app/api/gateway/limits"
+
+
+def test_limits_api_permissions_validation_and_tenancy(w, up, monkeypatch):
+    single(monkeypatch, up())
+    a, m, b = w.srv.login("a@x.io"), w.srv.login("m@x.io"), w.srv.login("b@x.io")
+    assert a.get(LIM).json()["limits"] == {} and m.get(LIM).status_code == 200 and b.get(LIM).status_code == 404
+    assert m.post(LIM, json={"rpm": 5}).status_code == 403
+    for bad in ({"rpm": "x"}, {"daily_budget_usd": -1}, {"total_budget_usd": 10**12}):
+        assert a.post(LIM, json=bad).status_code == 422, bad
+    r = a.post(LIM, json={"rpm": 7, "daily_budget_usd": "2.5", "weekly_budget_usd": "", "total_budget_usd": None})
+    assert r.json()["limits"] == {"rpm": 7.0, "daily_budget_usd": 2.5}  # blank and null mean "inherit", so they are not stored
+    assert a.get(LIM).json()["effective"]["rpm"] == 7.0 and a.get(LIM).json()["usage"]["total"] == 0
+
+
+def test_project_limit_overrides_the_server_setting_and_blank_inherits(w, up, monkeypatch):
+    single(monkeypatch, up())
+    monkeypatch.setenv("OPENLOGFIRE_GATEWAY_RPM", "100")
+    a = w.srv.login("a@x.io")
+    a.post(LIM, json={"rpm": 1})
+    assert [w.post(chat()).status_code for _ in range(2)] == [200, 429]
+    a.post(LIM, json={"rpm": ""})  # back to the server's 100
+    assert w.post(chat()).status_code == 200
+
+
+def test_weekly_and_total_budgets_stop_spending(w, up, monkeypatch):
+    single(monkeypatch, up())
+    a = w.srv.login("a@x.io")
+    assert w.post(chat()).status_code == 200  # costs (7*2.5 + 3*10)/1e6 = 0.0000475
+    a.post(LIM, json={"weekly_budget_usd": 0.00001})
+    r = w.post(chat())
+    assert r.status_code == 429 and "weekly budget" in r.json()["error"]["message"]
+    a.post(LIM, json={"weekly_budget_usd": 0, "total_budget_usd": 0.00001})  # 0 = no weekly cap; the total cap is already exceeded
+    assert "total budget" in w.post(chat()).json()["error"]["message"]
+    a.post(LIM, json={"total_budget_usd": 0})
+    assert w.post(chat()).status_code == 200
+    u = a.get(LIM).json()["usage"]
+    assert u["total"] > 0 and u["calls_total"] == 2 and u["today"] == u["total"]
+
+
+def test_cache_lifetime_can_be_set_per_project(w, up, monkeypatch):
+    u = up()
+    single(monkeypatch, u)
+    w.srv.login("a@x.io").post(LIM, json={"cache_ttl_s": 60})
+    w.post(chat()), w.post(chat())
+    assert len(u.seen) == 1
+
+
+def test_limits_page_form_and_meters(w, up, monkeypatch):
+    single(monkeypatch, up())
+    a, m = w.srv.login("a@x.io"), w.srv.login("m@x.io")
+    page = a.get("/o/acme/p/app/gateway/limits")
+    assert page.status_code == 200 and "Limits for this project" in page.text and "Save limits" in page.text and 'href="/o/acme/p/app/gateway/limits"' in page.text
+    assert "Save limits" not in m.get("/o/acme/p/app/gateway/limits").text and "no cap" in m.get("/o/acme/p/app/gateway/limits").text
+    tok = csrf_of(page.text)
+    assert a.post("/o/acme/p/app/gateway/limits", data={"csrf": "bad", "rpm": "5"}).status_code == 403
+    assert a.post("/o/acme/p/app/gateway/limits", data={"csrf": tok, "daily_budget_usd": "0.1", "rpm": ""}).status_code == 303
+    w.post(chat())
+    shown = a.get("/o/acme/p/app/gateway/limits").text
+    assert 'value="0.1"' in shown and 'class="meter"' in shown and "of $0.10" in shown
