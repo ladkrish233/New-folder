@@ -323,3 +323,8 @@ body.auth .page{display:flex;flex-direction:column;align-items:center;justify-co
 .res td.clip{max-width:300px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.res td a{color:var(--accent)}.card.pad summary{cursor:pointer;font-weight:600}
 .roles td.c,.roles th:not(:first-child){text-align:center}.pane .filters{margin-left:auto}
 .sqlnote{margin:0 16px 8px}.sqlnote code{background:var(--hover);padding:1px 6px;border-radius:4px}
+.phead .sub code{background:var(--hover);padding:0 5px;border-radius:4px}.card.tbl table.grid td form.inline{margin-left:4px}
+/* every inline "row form" becomes a card with a form grid (matches the Gateway pages) */
+.pane form.row-form:not(.inline){display:grid;grid-template-columns:repeat(auto-fit,minmax(180px,1fr));gap:14px 16px;align-items:end;background:var(--surface);border:1px solid var(--bd);border-radius:8px;padding:16px 20px;margin:8px 0 16px}
+.pane form.row-form input:not([type=hidden]):not([type=checkbox]),.pane form.row-form select{width:100%}.pane form.row-form button{justify-self:start}.pane form.row-form>p,.pane form.row-form>.wide{grid-column:1/-1}
+.addscore form.row-form:not(.inline){display:flex;border:0;padding:0;background:none;margin:6px 0 0}.pane h2{margin:22px 0 8px}
