@@ -37,4 +37,52 @@
     var t = e.target;
     if (t && t.hasAttribute && t.hasAttribute("data-autosubmit") && t.form) t.form.submit();
   });
+
+  // sidebar collapse (Ctrl+B) and the "Search or jump to" palette (Ctrl+K)
+  try { if (localStorage.getItem("olf.side") === "collapsed") document.body.classList.add("side-collapsed"); } catch (e) { /* storage may be blocked */ }
+  function toggleSide() {
+    var on = document.body.classList.toggle("side-collapsed");
+    try { localStorage.setItem("olf.side", on ? "collapsed" : "expanded"); } catch (e) { /* ignore */ }
+  }
+  var cmd = document.getElementById("cmdk"), q = document.getElementById("cmdk-q"), list = document.getElementById("cmdk-list"), items = [], sel = 0;
+  function entries() {
+    var out = [], seen = {};
+    Array.prototype.forEach.call(document.querySelectorAll(".side a.nl, .topbar a.tb-link, .swt .menu a, .side .proj .menu a"), function (a) {
+      var label = (a.textContent || "").replace(/\s+/g, " ").trim(), href = a.getAttribute("href");
+      if (!label || !href || seen[href + label]) return; seen[href + label] = 1;
+      var g = a.closest(".ngrp"); out.push({ label: label, href: href, group: g ? g.querySelector("summary .t").textContent : a.closest(".proj,.org") ? "Switch" : "Go to" });
+    });
+    return out;
+  }
+  function draw() {
+    var needle = q.value.trim().toLowerCase(); list.textContent = "";
+    items = entries().filter(function (e) { return !needle || (e.label + " " + e.group).toLowerCase().indexOf(needle) >= 0; });
+    if (sel >= items.length) sel = 0;
+    items.forEach(function (e, i) {
+      var li = document.createElement("li"), s = document.createElement("span"), g = document.createElement("small");
+      s.textContent = e.label; g.textContent = e.group; li.setAttribute("role", "option"); li.setAttribute("aria-selected", i === sel ? "true" : "false");
+      li.appendChild(s); li.appendChild(g); li.addEventListener("click", function () { location.href = e.href; });
+      li.addEventListener("mousemove", function () { sel = i; mark(); }); list.appendChild(li);
+    });
+  }
+  function mark() { Array.prototype.forEach.call(list.children, function (li, i) { li.setAttribute("aria-selected", i === sel ? "true" : "false"); }); }
+  function openCmd() { if (!cmd) return; cmd.hidden = false; q.value = ""; sel = 0; draw(); q.focus(); }
+  function closeCmd() { if (cmd) cmd.hidden = true; }
+  var ob = document.getElementById("cmdk-open"); if (ob) ob.addEventListener("click", openCmd);
+  var tg = document.getElementById("side-toggle"); if (tg) tg.addEventListener("click", toggleSide);
+  if (cmd) {
+    cmd.addEventListener("mousedown", function (e) { if (e.target === cmd) closeCmd(); });
+    q.addEventListener("input", function () { sel = 0; draw(); });
+    q.addEventListener("keydown", function (e) {
+      if (e.key === "ArrowDown") { e.preventDefault(); sel = Math.min(sel + 1, items.length - 1); mark(); }
+      else if (e.key === "ArrowUp") { e.preventDefault(); sel = Math.max(sel - 1, 0); mark(); }
+      else if (e.key === "Enter" && items[sel]) { e.preventDefault(); location.href = items[sel].href; }
+    });
+  }
+  document.addEventListener("keydown", function (e) {
+    var k = e.key.toLowerCase(), mod = e.ctrlKey || e.metaKey;
+    if (mod && k === "k") { e.preventDefault(); if (cmd && !cmd.hidden) closeCmd(); else openCmd(); }
+    else if (mod && k === "b") { e.preventDefault(); toggleSide(); }
+    else if (e.key === "Escape" && cmd && !cmd.hidden) closeCmd();
+  });
 })();

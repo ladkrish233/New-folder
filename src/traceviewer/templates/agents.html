@@ -8,7 +8,7 @@
 <select name="window" data-autosubmit aria-label="Time range">{% for k, l in window_labels.items() %}<option value="{{ k }}"{% if window == k %} selected{% endif %}>{{ l }}</option>{% endfor %}</select></form></div>
 <p class="muted">GenAI agents detected in this project's traces, with run counts, cost, and recent activity. Agents are matched by the OpenTelemetry GenAI conventions (<code>gen_ai.agent.name</code>, <code>invoke_agent</code> spans) and the framework adapters.</p>
 {% if not n %}<div class="empty"><h2>No agents detected</h2><p class="muted">Instrument your agent, or widen the time range. Pydantic AI, LangChain / LangGraph, CrewAI, OpenAI Agents and other OpenTelemetry GenAI senders show up here.</p><a class="btnlink primary" href="{{ base }}/{{ tq }}">Open Traces</a></div>{% endif %}
-{% for g, items in groups.items() %}{% if g %}<h2 class="grp">{{ g }}</h2>{% endif %}
+{% for g, items in groups.items() %}{% if g %}<h2 class="agrp">{{ g }}</h2>{% endif %}
 <div class="cards">{% for a in items %}<article class="card agent"><header><h3><svg class="ic" aria-hidden="true"><use href="#i-agents"/></svg>{{ a.agent }}</h3>{% if a.provider %}<span class="pill scope">{{ a.provider }}</span>{% endif %}</header>
 <dl class="kv"><div><dt>Runs</dt><dd>{{ a.runs }}</dd></div><div><dt>Failed</dt><dd class="{{ 'err' if a.failed }}">{{ a.failed or 0 }}</dd></div><div><dt>Cost</dt><dd>{{ (a.cost or 0)|usd }}</dd></div>
 <div><dt>Tokens</dt><dd>{{ (a.tokens_in or 0) + (a.tokens_out or 0) }}</dd></div><div><dt>Avg run</dt><dd>{{ a.avg_ms|int if a.avg_ms else '-' }} ms</dd></div><div><dt>Last run</dt><dd>{{ a.last_ns|when }}</dd></div></dl>

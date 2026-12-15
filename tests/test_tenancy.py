@@ -470,7 +470,7 @@ def test_delete_project_removes_its_spans_and_tokens_only(world):
 def test_breadcrumb_shows_org_and_project_with_only_my_orgs_in_the_switcher(world):
     c = world.login("alice@a.test")
     html = c.get("/o/acme/p/alpha/").text
-    assert 'class="crumb"' in html and "acme" in html and "alpha" in html and "bravo" not in html and "beta" not in html
+    assert 'class="swt org"' in html and 'class="swt proj"' in html and "acme" in html and "alpha" in html and "bravo" not in html and "beta" not in html
 
 
 def test_members_invite_link_is_single_use_and_expires(srv):
