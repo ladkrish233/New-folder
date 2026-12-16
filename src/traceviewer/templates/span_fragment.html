@@ -1,7 +1,7 @@
 {% from "_json.html" import tree, resultview %}
-{% set k = span.semantic_kind or "span" %}
+{% set k = span.semantic_kind or "span" %}{% set llm = (not is_agent) and (content.messages or content.tool_calls or span.model) %}
 <header class="ph"><svg class="k k-{{ k }}{{ ' err' if span.error }}" viewBox="0 0 16 16" aria-hidden="true"><path d="M8 1.5l6.5 6.5L8 14.5 1.5 8z"/></svg>
-  {% if tool %}<h1 class="toolh">{{ tool.name }}</h1><span class="pill tool">tool</span>{% else %}<h1><b>{{ 'Agent run:' if is_agent else 'Span:' }}</b> {{ span.name or "(unnamed)" }}</h1>{% endif %}
+  {% if tool %}<h1 class="toolh">{{ tool.name }}</h1><span class="pill tool">tool</span>{% else %}{% if is_agent %}<h1><b>Agent run:</b> {{ span.name or "(unnamed)" }}</h1>{% else %}<div class="ttl"><span class="mlabel">message</span><h1>{{ message }}</h1></div>{% endif %}{% endif %}
   {% if not standalone %}<span class="grow"></span>
   <button class="iconbtn" data-copy="{{ span_url }}" aria-label="Copy link to span" title="Copy link"><svg class="ic" viewBox="0 0 16 16"><path d="M6.5 9.5l3-3M7 4.5l1-1a2.5 2.5 0 013.5 3.5l-1 1M9 11.5l-1 1A2.5 2.5 0 014.5 9l1-1"/></svg></button>
   <button class="iconbtn" data-act="close" aria-label="Close" title="Close"><svg class="ic" viewBox="0 0 16 16"><path d="M4 4l8 8M12 4l-8 8"/></svg></button>{% endif %}</header>
@@ -20,9 +20,8 @@
 <div><dt>Span</dt><dd class="mono" title="{{ span.span_id|hexid }}">{{ span.span_id|short }} <button class="cp" data-copy="{{ span.span_id|hexid }}" aria-label="Copy span id">&#10064;</button></dd></div></dl>
 <details class="sec"><summary>Attributes</summary>{% if attrs %}{{ tree(attrs, false, 1) }}{% else %}<p class="empty">No attributes.</p>{% endif %}</details></div>{% else %}
 {% if not is_agent %}<div class="pills-row">
-  <span class="pill"><i>message</i> {{ message }}</span>
   <span class="pill"><i>span_name</i> {{ span.name or "-" }}</span>
-  <span class="pill"><i>level</i> {{ 'Error' if span.error else 'Info' }}</span>
+  <span class="pill {{ 'lerr' if span.error else 'linfo' }}"><i>level</i> {{ 'Error' if span.error else 'Info' }}</span>
   <span class="pill"><i>service_name</i> {{ span.service_name or "-" }}</span>
   <span class="pill"><i>otel_scope_name</i> {{ span.scope_name or "-" }}</span>
   <span class="pill"><i>kind</i> span</span>
@@ -37,7 +36,7 @@
     <td><a class="oplink" href="{{ base }}/traces/{{ o.example_trace }}/spans/{{ o.example }}{{ tq }}" data-fragment="{{ base }}/traces/{{ o.example_trace }}/spans/{{ o.example }}/fragment{{ tq }}" data-sel="{{ o.example }}">Example</a></td>
     <td>{% if o.latest_error %}<a class="oplink err" href="{{ base }}/traces/{{ o.latest_error_trace }}/spans/{{ o.latest_error }}{{ tq }}" data-fragment="{{ base }}/traces/{{ o.latest_error_trace }}/spans/{{ o.latest_error }}/fragment{{ tq }}" data-sel="{{ o.latest_error }}">Latest error</a>{% endif %}</td></tr>{% endfor %}
   </tbody></table>{% if stats.ops|length > 8 %}<p class="muted more">{{ stats.ops|length - 8 }} more operations</p>{% endif %}</details>{% endif %}
-<div class="tabs" role="tablist">{% if is_agent %}<button role="tab" data-tab="run" aria-selected="true">Agent Run</button>{% endif %}<button role="tab" data-tab="details" aria-selected="{{ 'false' if is_agent else 'true' }}">Details</button>{% if is_agent %}<button role="tab" data-tab="metrics" aria-selected="false">Metrics</button>{% else %}<button role="tab" data-tab="exc" aria-selected="false">Exception Traceback</button>{% endif %}<button role="tab" data-tab="raw" aria-selected="false">Raw Data</button></div>
+<div class="tabs" role="tablist">{% if is_agent %}<button role="tab" data-tab="run" aria-selected="true">Agent Run</button>{% endif %}{% if llm %}<button role="tab" data-tab="mrun" aria-selected="true">Model Run</button>{% endif %}<button role="tab" data-tab="details" aria-selected="{{ 'false' if (is_agent or llm) else 'true' }}">Details</button>{% if is_agent %}<button role="tab" data-tab="metrics" aria-selected="false">Metrics</button>{% else %}<button role="tab" data-tab="exc" aria-selected="false">Exception Traceback</button>{% endif %}<button role="tab" data-tab="raw" aria-selected="false">Raw Data</button></div>
 
 {% if is_agent %}<div class="tabp chat" data-pane="run">
 {% for c in cards %}{% if c.kind == "system" %}<details class="sys"><summary>System prompt</summary><pre>{{ c.text }}</pre></details>
@@ -49,7 +48,27 @@
 {% else %}<div class="msg asst"><div class="bubble">{{ c.text|trim }}</div></div>{% endif %}
 {% else %}<p class="empty">No conversation recorded for this run.</p>{% endfor %}</div>{% endif %}
 
-<div class="tabp" data-pane="details"{{ " hidden" if is_agent }}>
+{% if llm %}{% set prov = attrs.get('gen_ai.provider.name') or attrs.get('gen_ai.system') %}{% set reqm = attrs.get('gen_ai.request.model') %}<div class="tabp mrun" data-pane="mrun">
+<div class="mcard"><div><div class="mt">Model{% if prov %} ({{ prov }}){% endif %}</div>
+{% if reqm or span.model %}<div class="ms">Request model <span class="mono">{{ reqm or span.model }}</span></div>{% endif %}
+{% if reqm and span.model and reqm != span.model %}<div class="ms">Response model <span class="mono">{{ span.model }}</span></div>{% endif %}</div>
+<div class="tc"><div class="mt">Tokens &amp; cost</div><div class="ms">&#8599; Input <b>{{ span.tokens_in if span.tokens_in is not none else "-" }}</b> &nbsp; &#8601; Output <b>{{ span.tokens_out if span.tokens_out is not none else "-" }}</b></div>
+{% if span.cost is not none %}<div class="ms">Cost <b>{{ span.cost|usd }}</b></div>{% endif %}</div></div>
+{% macro turn(m, final) %}{% set txt = m.content if m.content is string else m.content|tojson %}<div class="cvturn {{ m.role }}"><span class="cvav" title="{{ m.role }}">{% if m.role == 'assistant' %}&#10024;{% else %}<svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true"><circle cx="8" cy="5.5" r="2.5" fill="transparent" stroke="currentColor" stroke-width="1.4"/><path d="M3 13.5c.6-2.6 2.6-3.8 5-3.8s4.4 1.2 5 3.8" fill="transparent" stroke="currentColor" stroke-width="1.4"/></svg>{% endif %}</span>
+  <div class="cvcol"><div class="cvbub">{{ txt }}</div>
+  <div class="cvmeta">{% if final and m.role == 'assistant' %}<span>&#9201; {{ dur_ns|dur }}</span>{% if span.tokens_in is not none %}<span>&#8599; {{ span.tokens_in }} &#8601; {{ span.tokens_out if span.tokens_out is not none else "-" }}</span>{% endif %}{% endif %}<button class="cp" data-copy="{{ txt }}" aria-label="Copy message">&#10064;</button></div></div></div>{% endmacro %}
+{# a chat call carries the whole history; this run is the last user message and the reply, earlier turns fold away #}
+{% set ns = namespace(last=0) %}{% for m in content.messages %}{% if m.role == 'user' %}{% set ns.last = loop.index0 %}{% endif %}{% endfor %}
+{% set msgs = content.messages or [] %}{% set early = msgs[:ns.last]|rejectattr('role', 'equalto', 'system')|list %}
+<div class="cv">
+{% for m in msgs[:ns.last] if m.role == 'system' %}<details class="cvsys"><summary><span class="cvpill">&#9881; SYSTEM</span></summary><div class="cvbub">{{ m.content if m.content is string else m.content|tojson }}</div></details>{% endfor %}
+{% if early %}<details class="cvearlier"><summary>{{ early|length }} earlier message{{ 's' if early|length != 1 }} in this chat</summary><div class="cv">{% for m in early %}{{ turn(m, false) }}{% endfor %}</div></details>{% endif %}
+{% for m in msgs[ns.last:] %}{% if m.role == 'system' %}<details class="cvsys"><summary><span class="cvpill">&#9881; SYSTEM</span></summary><div class="cvbub">{{ m.content if m.content is string else m.content|tojson }}</div></details>{% else %}{{ turn(m, loop.last) }}{% endif %}{% endfor %}
+{% for c in content.tool_calls %}<div class="cvturn assistant"><span class="cvav">&#10024;</span><div class="cvcol"><div class="cvbub"><b class="mono">{{ c.name }}</b>{{ tree(c.args) }}</div></div></div>{% endfor %}
+</div>
+<p class="pgl"><a class="btnlink" href="{{ base }}/playground{{ tq }}">Open in Playground</a></p></div>{% endif %}
+
+<div class="tabp" data-pane="details"{{ " hidden" if (is_agent or llm) }}>
 {% if not is_agent and (content.messages or content.tool_calls) %}
 <div class="seg" role="group"><button data-view="pretty" aria-pressed="true">&#10024; Pretty</button><button data-view="json" aria-pressed="false">{&#8239;} JSON</button></div>
 <div class="view" data-viewpane="pretty">

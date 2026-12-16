@@ -95,6 +95,21 @@
     var sv = $("f-svc"); if (sv) { sv.value = ""; sv.dispatchEvent(new Event("change", { bubbles: true })); }
     var er = $("f-err"); if (er && er.checked) { er.checked = false; er.dispatchEvent(new Event("change", { bubbles: true })); }
   });
+  // Keep the toolbar between pages (per project): range, search text, service, errors-only, paused. An ?sql= filter lives in the URL, not here.
+  var SK = "olf.live:" + location.pathname.replace(/\/$/, ""), hasSql = /[?&]sql=/.test(location.search);
+  function save() { try { localStorage.setItem(SK, JSON.stringify({ range: range, q: q ? q.value : "", svc: svc, err: errOnly, live: live })); } catch (e) { /* storage may be blocked */ } }
+  try {
+    var st = JSON.parse(localStorage.getItem(SK) || "null");
+    if (st) {
+      if (rangeEl && !hasSql && rangeEl.querySelector('option[value="' + st.range + '"]')) { range = +st.range; rangeEl.value = String(range); }
+      if (q && !q.value && st.q && !SQLISH.test(st.q)) { q.value = st.q; query = st.q.trim().toLowerCase(); }
+      if (fs && st.svc && fs.querySelector('option[value="' + String(st.svc).replace(/"/g, '\\"') + '"]')) { svc = st.svc; fs.value = svc; }
+      if (fe && st.err) { errOnly = true; fe.checked = true; }
+      if (lv && st.live === false) { live = false; lv.setAttribute("aria-pressed", "false"); $("live-t").textContent = "Paused"; }
+      layout();
+    }
+  } catch (e) { /* ignore a bad saved value */ }
+  [[rangeEl, "change"], [q, "input"], [fs, "change"], [fe, "change"], [lv, "click"]].forEach(function (p) { if (p[0]) p[0].addEventListener(p[1], save); });
   addEventListener("keydown", function (e) {
     if (e.key === "/" && q && !/^(INPUT|SELECT|TEXTAREA)$/.test(document.activeElement.tagName)) { e.preventDefault(); q.focus(); }
     if (e.key === "Escape") { if (document.activeElement === q) q.blur(); setOpen(false); }

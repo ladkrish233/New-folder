@@ -86,3 +86,17 @@
     else if (e.key === "Escape" && cmd && !cmd.hidden) closeCmd();
   });
 })();
+
+// Hover prefetch: warm the next page while the pointer is still on the link, so the click lands almost instantly (links are plain GET pages).
+(() => {
+  const seen = new Set();
+  document.addEventListener("pointerover", (e) => {
+    const a = e.target.closest && e.target.closest("a[href]");
+    if (!a || a.origin !== location.origin || a.target === "_blank" || a.hasAttribute("download") || seen.has(a.href) || a.href === location.href) return;
+    if (/\/(logout|delete|revoke|rotate)\b/.test(a.pathname)) return;
+    seen.add(a.href);
+    const l = document.createElement("link");
+    l.rel = "prefetch"; l.href = a.href;
+    document.head.appendChild(l);
+  }, { passive: true });
+})();

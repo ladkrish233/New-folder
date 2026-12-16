@@ -130,7 +130,7 @@ def test_trace_page_is_one_plain_span_tree(traj_client):
 
 def test_span_detail_header_pills_tabs_and_facts(client):
     html = client.get(f"/traces/{tid(1).hex()}/spans/{sid(2).hex()}/fragment").text
-    for s in ("<b>Span:</b> llm call", "service_name", "trace_id", "span_id", "otel_scope_name", "Span took", "Latency p95", "Operations",
+    for s in ("class=\"mlabel\">message</span><h1>llm call</h1>", "service_name", "trace_id", "span_id", "otel_scope_name", "Span took", "Latency p95", "Operations",
               "Details", "Exception Traceback", "Raw Data", "Pretty", "JSON", 'class="facts"', "Attributes"):
         assert s in html
     assert 'class="card system"' in html and 'class="card user"' in html and 'class="card assistant"' in html

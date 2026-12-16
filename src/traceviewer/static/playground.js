@@ -6,14 +6,19 @@
   var EX = {
     helpful: { sys: "You are a helpful assistant. Answer briefly.", msg: "Explain what an OpenTelemetry trace is in two sentences." },
     tools: { sys: "Use the tools when they help.", msg: "What is the weather in Paris?", tools: '[{"type":"function","function":{"name":"get_weather","description":"Current weather for a city","parameters":{"type":"object","properties":{"city":{"type":"string"}},"required":["city"]}}}]' },
+    agent: { sys: "Use the tools to answer. After a tool result arrives, answer in one sentence.", msg: "Is it raining in Paris right now?", tools: '[{"type":"function","function":{"name":"get_weather","description":"Current weather for a city","parameters":{"type":"object","properties":{"city":{"type":"string"}},"required":["city"]}}}]' },
+    reason: { sys: "Think step by step, then give the final answer on its own line.", msg: "A bat and a ball cost $1.10 together. The bat costs $1.00 more than the ball. How much is the ball?" },
+    rag: { sys: "Answer only from the context below. If the answer is not there, say you do not know.\n\nContext: OpenLogFire stores traces in SQLite, one file per project and month.", msg: "Which database does OpenLogFire use, and what is the CEO's name?" },
     extract: { sys: "Extract the person's details.", msg: "Maria Lopez, 34, lives in Madrid.", schema: '{"type":"object","properties":{"name":{"type":"string"},"age":{"type":"integer"},"city":{"type":"string"}},"required":["name","age","city"],"additionalProperties":false}' }
   };
   function show(m) { err.hidden = !m; err.textContent = m || ""; }
-  function bubble(role, text, meta) {
-    var d = document.createElement("div"); d.className = "bubble " + role;
-    var h = document.createElement("div"); h.className = "who2"; h.textContent = role; d.appendChild(h);
-    var p = document.createElement("pre"); p.textContent = text; d.appendChild(p);
-    if (meta) { var m = document.createElement("div"); m.className = "muted small"; m.appendChild(document.createTextNode(meta.text + " ")); if (meta.trace) { var a = document.createElement("a"); a.href = base + "/traces/" + meta.trace + tq; a.textContent = "View trace"; m.appendChild(a); } d.appendChild(m); }
+  var PERSON = '<svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true"><circle cx="8" cy="5.5" r="2.5" fill="transparent" stroke="currentColor" stroke-width="1.4"/><path d="M3 13.5c.6-2.6 2.6-3.8 5-3.8s4.4 1.2 5 3.8" fill="transparent" stroke="currentColor" stroke-width="1.4"/></svg>';
+  function bubble(role, text, meta) {  // same markup as the span panel's Model Run conversation
+    var d = document.createElement("div"); d.className = "cvturn " + role;
+    var av = document.createElement("span"); av.className = "cvav"; av.title = role; if (role === "assistant") av.textContent = "\u2728"; else av.innerHTML = PERSON; d.appendChild(av);
+    var col = document.createElement("div"); col.className = "cvcol"; d.appendChild(col);
+    var b = document.createElement("div"); b.className = "cvbub"; b.textContent = text; col.appendChild(b);
+    if (meta) { var m = document.createElement("div"); m.className = "cvmeta"; var t = document.createElement("span"); t.textContent = "\u23F1 " + meta.text; m.appendChild(t); if (meta.trace) { var a = document.createElement("a"); a.href = base + "/traces/" + meta.trace + tq; a.textContent = "View trace"; m.appendChild(a); } col.appendChild(m); }
     var hint = $("hint"); if (hint) hint.remove(); thread.appendChild(d); d.scrollIntoView({ block: "nearest" });
   }
   Array.prototype.forEach.call(document.querySelectorAll("[data-tab]"), function (a) {
